@@ -1,6 +1,6 @@
-import { strings, pickLang } from "./embed-i18n.js?v=13";
+import { strings, pickLang } from "./embed-i18n.js?v=14";
 import { createFaceTracker } from "./sdk/face-tracker.js?v=2";
-import { createTryOn } from "./sdk/vto-core.js?v=26";
+import { createTryOn } from "./sdk/vto-core.js?v=50";
 
 const TERMS_VERSION = "1";
 const TERMS_KEY = "eynek-vto:terms";
@@ -308,6 +308,7 @@ async function startCamera() {
     vto.setSource(video, { mirror: true });
     vto.startLive();
     $("camBtn").hidden = true;
+    $("hairChip").hidden = false;
     busy("");
     loop();
   } catch (err) {
@@ -490,6 +491,7 @@ async function usePhoto(file) {
     vto.startLive();
     redrawPhoto();
     $("camBtn").hidden = false;
+    $("hairChip").hidden = false;
     busy("");
     showToast(T.dragHint, true, false);
   } catch (err) {
@@ -594,6 +596,17 @@ function syncRenderToggle() {
   el.querySelectorAll("[data-render]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.render === active);
   });
+}
+
+const HAIR_KEY = "eynek-vto-long-hair";
+
+function setLongHair(on) {
+  $("hairChip").setAttribute("aria-pressed", on ? "true" : "false");
+  try {
+    localStorage.setItem(HAIR_KEY, on ? "1" : "0");
+  } catch {}
+  vto.setHairOcclusion(on);
+  if (mode === "photo") redrawPhoto();
 }
 
 async function setLiveRenderMode(nextMode) {
@@ -704,6 +717,7 @@ function applyStatic() {
     $(id).querySelector(".tool-label").textContent = text;
   }
   $("viewCartBtn").textContent = T.viewCart;
+  $("hairChip").textContent = T.longHair;
   $("closeBtn").hidden = !embedded;
   const cartOff = params.get("cart") === "0" || host.cart === false;
   $("cartBtn").hidden = !embedded || cartOff;
@@ -762,6 +776,12 @@ function bind() {
   $("renderToggle")?.querySelectorAll("[data-render]").forEach((btn) => {
     btn.addEventListener("click", () => setLiveRenderMode(btn.dataset.render));
   });
+  $("hairChip").addEventListener("click", () => setLongHair($("hairChip").getAttribute("aria-pressed") !== "true"));
+  let savedHair = false;
+  try {
+    savedHair = localStorage.getItem(HAIR_KEY) === "1";
+  } catch {}
+  setLongHair(savedHair);
   $("photoInput").addEventListener("change", (e) => usePhoto(e.target.files && e.target.files[0]));
   bindDrag();
   document.addEventListener("keydown", (e) => {

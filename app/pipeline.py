@@ -19,7 +19,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
-PIPELINE_VERSION = 18
+PIPELINE_VERSION = 21
 log = logging.getLogger("vto.pipeline")
 MAX_SIDE = 1600
 DEFAULT_WIDTH_MM = 138.0
@@ -214,6 +214,89 @@ def _bridge_column(mask: np.ndarray) -> int:
     return lo + int(np.argmin(cols[lo:hi]))
 
 
+def _regularize_lens_blob(blob: np.ndarray, silhouette: np.ndarray | None = None) -> np.ndarray:
+    """Repair rim-gap truncations: thin metal rims break on light backgrounds and the lens
+    mask loses a wedge. Robust ellipse fit (iterative outlier rejection) restores the true
+    rim from the surviving boundary; non-elliptical shapes keep the original blob."""
+    cnts, _ = cv2.findContours(blob.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if not cnts:
+        return blob
+    cnt = max(cnts, key=cv2.contourArea).reshape(-1, 2).astype(np.float64)
+    if len(cnt) < 30:
+        return blob
+    # One boundary point per angle bin: the leak chord spans many pixels but few bins,
+    # so uniform angular weighting keeps the fit on the true rim.
+    cx0, cy0 = cnt.mean(axis=0)
+    ang_all = np.arctan2(cnt[:, 1] - cy0, cnt[:, 0] - cx0)
+    rad_all = np.hypot(cnt[:, 0] - cx0, cnt[:, 1] - cy0)
+    nb = 72
+    bidx = ((ang_all + np.pi) / (2 * np.pi) * nb).astype(int) % nb
+    bx, by = [], []
+    for i in range(nb):
+        sel = bidx == i
+        if sel.any():
+            k = int(np.argmax(rad_all[sel]))
+            bx.append(cnt[sel][k, 0])
+            by.append(cnt[sel][k, 1])
+    pts = np.stack([bx, by], axis=1)
+    if len(pts) < 20:
+        return blob
+
+    def _resid(points, ellipse):
+        (ex, ey), (a2, b2), a0 = ellipse
+        a_, b_ = a2 / 2, b2 / 2
+        th = np.deg2rad(a0)
+        dx, dy = points[:, 0] - ex, points[:, 1] - ey
+        xr = dx * np.cos(th) + dy * np.sin(th)
+        yr = -dx * np.sin(th) + dy * np.cos(th)
+        rn = (xr / max(a_, 1e-3)) ** 2 + (yr / max(b_, 1e-3)) ** 2
+        return np.abs(np.sqrt(np.maximum(rn, 0)) - 1.0) * max(a_, b_)
+
+    # Hinge/temple bulges span many angular bins, so one 20% trim is not enough:
+    # repeatedly drop the worst 30% until the fit stabilises on the true rim arc.
+    keep = np.ones(len(pts), bool)
+    ell = None
+    for _ in range(3):
+        if keep.sum() < 16:
+            break
+        ell = cv2.fitEllipse(pts[keep].astype(np.float32))
+        resid = _resid(pts[keep], ell)
+        drop = resid > np.percentile(resid, 70)
+        if not drop.any():
+            break
+        idxs = np.nonzero(keep)[0]
+        keep[idxs[drop]] = False
+    if ell is None:
+        return blob
+    (ecx, ecy), (ma, MA), ang = ell
+    # Sanity: a grossly wrong axis ratio means the fit failed (e.g. tall fit on a wide lens).
+    xs_b, ys_b = cnt[:, 0], cnt[:, 1]
+    bbox_ratio = max(float(np.ptp(xs_b)), 1.0) / max(float(np.ptp(ys_b)), 1.0)
+    if max(ma, MA) / max(min(ma, MA), 1e-3) > 1.45 * max(bbox_ratio, 1.0 / max(bbox_ratio, 1e-3)):
+        return blob
+    em = np.zeros(blob.shape, np.uint8)
+    cv2.ellipse(em, ((ecx, ecy), (max(ma, 2.0), max(MA, 2.0)), ang), 1, -1)
+    emb = em.astype(bool)
+    # The algebraic fit can overshoot (taller than the photo, clipped flat); keep only the
+    # part within a small margin of the real blob — the wedge stays restored by the ellipse.
+    near = cv2.dilate(blob.astype(np.uint8), np.ones((13, 13), np.uint8), iterations=1).astype(bool)
+    emb &= near
+    if silhouette is not None:
+        # Never grow past the frame's own outline (a polluted fit overshoots thin top rims);
+        # closing first bridges leak bites so wedge restoration is not clipped away.
+        kc = max(15, int(blob.shape[1] * 0.05)) | 1
+        sil = cv2.morphologyEx(
+            silhouette.astype(np.uint8), cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kc, kc))
+        )
+        sil = cv2.dilate(sil, np.ones((5, 5), np.uint8), iterations=1)
+        emb &= sil.astype(bool)
+    inter = float((emb & blob).sum())
+    union = float((emb | blob).sum())
+    if union and inter / union > 0.86:
+        return emb
+    return blob
+
+
 def _lens_blobs(alpha: np.ndarray) -> tuple[list[np.ndarray], int]:
     h, w = alpha.shape
     opaque = alpha > 100
@@ -234,20 +317,31 @@ def _lens_blobs(alpha: np.ndarray) -> tuple[list[np.ndarray], int]:
         idx = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
         if stats[idx, cv2.CC_STAT_AREA] < 0.015 * h * w:
             continue
-        blobs.append(labels == idx)
+        blobs.append(_regularize_lens_blob(labels == idx, filled))
     return blobs, split
+
+
+def _rim_safe(blob: np.ndarray, dt: np.ndarray) -> np.ndarray:
+    """Erosion-based rim guard: unlike a dt threshold, cv2.erode treats the image border as
+    background, so blobs clipped by the photo edge still lose their outer band."""
+    guard = max(2, int(round(max(2.5, float(dt.max()) * 0.13))))
+    k = 2 * guard + 1
+    return cv2.erode(
+        blob.astype(np.uint8), np.ones((k, k), np.uint8), iterations=1,
+        borderType=cv2.BORDER_CONSTANT, borderValue=0,
+    ).astype(bool)
 
 
 def _lens_interior(blob: np.ndarray, px: np.ndarray, width: int) -> tuple[np.ndarray, bool]:
     alpha = px[..., 3]
+    dt = cv2.distanceTransform(blob.astype(np.uint8), cv2.DIST_L2, 5)
     inner = cv2.erode(blob.astype(np.uint8), np.ones((5, 5), np.uint8), iterations=2).astype(bool)
     trans = inner & (alpha < 40)
     if trans.sum() > 0.25 * blob.sum():
         hull = cv2.convexHull(cv2.findNonZero(trans.astype(np.uint8)))
         interior = np.zeros(blob.shape, np.uint8)
         cv2.fillPoly(interior, [hull], 1)
-        return interior.astype(bool) & blob, True
-    dt = cv2.distanceTransform(blob.astype(np.uint8), cv2.DIST_L2, 5)
+        return interior.astype(bool) & blob & _rim_safe(blob, dt), True
     rgb = px[..., :3].astype(np.float32)
     core = dt > dt.max() * 0.6
     lens_rgb = np.median(rgb[core], axis=0)
@@ -278,9 +372,21 @@ def _lens_interior(blob: np.ndarray, px: np.ndarray, width: int) -> tuple[np.nda
     k = max(5, int(width * 0.02)) | 1
     region = cv2.morphologyEx(region, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
     interior = _fill_holes(region.astype(bool)) & blob
-    rim_guard = max(2.5, float(dt.max()) * 0.13)
-    interior = interior & (dt > rim_guard)
+    interior = interior & _rim_safe(blob, dt)
     return interior, False
+
+
+def _cut_lens_leaks(interior: np.ndarray) -> np.ndarray:
+    """Drop thin leak channels escaping through rim gaps (hinge/temple) from a lens mask."""
+    if interior.sum() < 50:
+        return interior
+    core = cv2.erode(interior.astype(np.uint8), np.ones((5, 5), np.uint8), iterations=1)
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(core, 8)
+    if n <= 1:
+        return interior
+    keep = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    body = cv2.dilate((labels == keep).astype(np.uint8), np.ones((5, 5), np.uint8), iterations=1).astype(bool)
+    return interior & body
 
 
 def _polygon(mask: np.ndarray, w: int, h: int) -> list[list[float]]:
@@ -288,7 +394,7 @@ def _polygon(mask: np.ndarray, w: int, h: int) -> list[list[float]]:
     if not contours:
         return []
     cnt = max(contours, key=cv2.contourArea)
-    approx = cv2.approxPolyDP(cnt, 0.006 * cv2.arcLength(cnt, True), True).reshape(-1, 2)
+    approx = cv2.approxPolyDP(cnt, 0.003 * cv2.arcLength(cnt, True), True).reshape(-1, 2)
     return [[round(float(x) / w, 4), round(float(y) / h, 4)] for x, y in approx]
 
 
@@ -325,6 +431,7 @@ def _apply_lenses(px: np.ndarray) -> tuple[np.ndarray, list[dict], list[np.ndarr
     items: list[tuple[dict, np.ndarray]] = []
     for blob in blobs:
         interior, clear = _lens_interior(blob, px, w)
+        interior = _cut_lens_leaks(interior)
         if interior.sum() < 0.01 * h * w:
             continue
         sunglass = False
@@ -837,7 +944,7 @@ def build_asset(front: Image.Image, sides: dict[str, Image.Image], sizes: Sizes)
     try:
         from app.glb_gen import generate_eyewear_glb
 
-        glb_bytes = generate_eyewear_glb(px, lens_interiors, manifest, temple_strips)
+        glb_bytes = generate_eyewear_glb(px, lens_interiors, manifest, temple_strips, temple_cuts)
         if glb_bytes:
             manifest["autoGlb"] = True
             manifest["renderMode"] = "2.5d"

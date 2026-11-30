@@ -27,6 +27,8 @@ const DEFAULT_PD_MM = 63;
 const IRIS_MM = 11.7;
 const CALIB_SAMPLES = 90;
 const PANTO_TILT = THREE.MathUtils.degToRad(7);
+/** Depth (mm behind the front) where an uploaded model's temples start bending outward. */
+const GLB_HINGE_DEPTH = 10;
 const TEMPLE_DROP = THREE.MathUtils.degToRad(2.0);
 const LOST_FACE_MS = 400;
 const USER_OFFSET_MM = 12;
@@ -200,6 +202,59 @@ function lensGlare(lens, w, h, bend, material) {
   return new THREE.Mesh(geo, material);
 }
 
+/**
+ * Real lens optics for 2.5D: the lens samples the camera/photo feed with a slight minification so
+ * eyes behind the glass shrink the way they do through real minus lenses. Tint stays off for clear
+ * glass (the front texture already carries it) and tiny for sunglasses so eyes don't go red.
+ */
+function lensRefraction(lens, w, h, bend, refractMats) {
+  const pts = (lens.polygon || []).map(([px, py]) => new THREE.Vector2((px - 0.5) * w, (0.5 - py) * h));
+  if (pts.length < 3) return null;
+  const geo = new THREE.ShapeGeometry(new THREE.Shape(pts));
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i += 1) {
+    const x = pos.getX(i);
+    const t = x / (w / 2);
+    pos.setZ(i, -0.7 - bend * t * t);
+  }
+  const dark = lens.sunglass || (!lens.clear && (lens.opacity || 0) >= 0.62);
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      tBg: { value: null },
+      uCenter: { value: new THREE.Vector2(0.5, 0.5) },
+      // Mild minification: strong values shifted/reddened eyes in earlier tests.
+      uK: { value: dark ? 0.03 : 0.045 },
+      uMirror: { value: 0 },
+    },
+    vertexShader: `
+      varying vec2 vScreen;
+      void main() {
+        vec4 clip = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vScreen = clip.xy / clip.w * 0.5 + 0.5;
+        gl_Position = clip;
+      }`,
+    fragmentShader: `
+      uniform sampler2D tBg;
+      uniform vec2 uCenter;
+      uniform float uK;
+      uniform float uMirror;
+      varying vec2 vScreen;
+      void main() {
+        vec2 uv = uCenter + (vScreen - uCenter) * (1.0 - uK);
+        uv.x = uMirror > 0.5 ? 1.0 - uv.x : uv.x;
+        gl_FragColor = vec4(texture2D(tBg, uv).rgb, 1.0);
+      }`,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  refractMats.push(mat);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.renderOrder = 3;
+  const [bx, by, bw, bh] = lens.box;
+  mesh.userData.center = new THREE.Vector3(((bx + bw / 2) - 0.5) * w, (0.5 - (by + bh / 2)) * h, 0);
+  return mesh;
+}
+
 /** Smooth ergonomic 3D temple sized from the seller's side photo (mm). */
 function templeGeometry(length, h0, h1, thick, side, metal) {
   const straight = length * 0.74;
@@ -333,6 +388,27 @@ function templeTexture(tex, straightMm, heightMm) {
   return t;
 }
 
+/** Camera-sensor style noise: unifies the CG glasses with the photo/video grain. */
+function grainTexture() {
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext("2d");
+  const img = ctx.createImageData(256, 256);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const v = 128 + (Math.random() - 0.5) * 255;
+    img.data[i] = v;
+    img.data[i + 1] = v;
+    img.data[i + 2] = v;
+    img.data[i + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = THREE.RepeatWrapping;
+  t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
 function blobTexture() {
   const canvas = document.createElement("canvas");
   canvas.width = 64;
@@ -452,6 +528,472 @@ function glbFacingYaw(model) {
   return front >= 0 ? 0 : Math.PI;
 }
 
+/**
+ * Image-to-3D models (TRELLIS, Hunyuan, ...) emit one mesh with the lenses baked into the frame
+ * texture as an opaque surface. Each lens is grown over the mesh from a ray hit at its centre
+ * (texture-colour similarity, bounded to its half of the frame) and moved to a glass mesh.
+ */
+function splitBakedGlass(model, W) {
+  const meshes = [];
+  let hasGlass = false;
+  model.traverse((n) => {
+    if (!n.isMesh) return;
+    const mats = Array.isArray(n.material) ? n.material : [n.material];
+    if (
+      /lens|glass/i.test(n.name) ||
+      mats.some((m) => m && (m.transparent || (m.opacity ?? 1) < 0.98 || (m.transmission ?? 0) > 0.05))
+    ) {
+      hasGlass = true;
+    }
+    meshes.push(n);
+  });
+  if (hasGlass) return;
+  model.updateMatrixWorld(true);
+  const ray = new THREE.Raycaster();
+  for (const mesh of meshes) {
+    const mat = Array.isArray(mesh.material) ? null : mesh.material;
+    const img = mat && mat.map && mat.map.image;
+    const geo = mesh.geometry;
+    if (!img || !geo.attributes.uv || !img.width) continue;
+    const tw = Math.min(1024, img.width);
+    const th = Math.max(1, Math.round((img.height * tw) / img.width));
+    const cv = document.createElement("canvas");
+    cv.width = tw;
+    cv.height = th;
+    const cctx = cv.getContext("2d", { willReadFrequently: true });
+    cctx.drawImage(img, 0, 0, tw, th);
+    const texel = cctx.getImageData(0, 0, tw, th).data;
+    const flipY = mat.map.flipY;
+
+    const posAttr = geo.attributes.position;
+    const uvAttr = geo.attributes.uv;
+    const nV = posAttr.count;
+    const index = geo.index ? Array.from(geo.index.array) : Array.from({ length: nV }, (_, i) => i);
+    const nT = Math.floor(index.length / 3);
+    const wp = new Float32Array(nV * 3);
+    const v = new THREE.Vector3();
+    for (let i = 0; i < nV; i += 1) {
+      v.fromBufferAttribute(posAttr, i).applyMatrix4(mesh.matrixWorld);
+      wp[i * 3] = v.x;
+      wp[i * 3 + 1] = v.y;
+      wp[i * 3 + 2] = v.z;
+    }
+    // Welded vertex ids: UV seams duplicate positions, adjacency must cross them.
+    const weld = new Int32Array(nV);
+    const keyMap = new Map();
+    for (let i = 0; i < nV; i += 1) {
+      const k = `${Math.round(wp[i * 3] * 20)},${Math.round(wp[i * 3 + 1] * 20)},${Math.round(wp[i * 3 + 2] * 20)}`;
+      let id = keyMap.get(k);
+      if (id === undefined) {
+        id = keyMap.size;
+        keyMap.set(k, id);
+      }
+      weld[i] = id;
+    }
+    const edgeTris = new Map();
+    const cen = new Float32Array(nT * 3);
+    const col = new Float32Array(nT * 3);
+    for (let t = 0; t < nT; t += 1) {
+      const a = index[t * 3];
+      const b = index[t * 3 + 1];
+      const c = index[t * 3 + 2];
+      let u = 0;
+      let w = 0;
+      for (const i of [a, b, c]) {
+        cen[t * 3] += wp[i * 3] / 3;
+        cen[t * 3 + 1] += wp[i * 3 + 1] / 3;
+        cen[t * 3 + 2] += wp[i * 3 + 2] / 3;
+        u += uvAttr.getX(i) / 3;
+        w += uvAttr.getY(i) / 3;
+      }
+      const px = THREE.MathUtils.clamp(Math.floor((u - Math.floor(u)) * tw), 0, tw - 1);
+      const vv = flipY ? 1 - (w - Math.floor(w)) : w - Math.floor(w);
+      const py = THREE.MathUtils.clamp(Math.floor(vv * th), 0, th - 1);
+      const o = (py * tw + px) * 4;
+      col[t * 3] = texel[o];
+      col[t * 3 + 1] = texel[o + 1];
+      col[t * 3 + 2] = texel[o + 2];
+      for (const [p, q] of [
+        [a, b],
+        [b, c],
+        [c, a],
+      ]) {
+        const e0 = Math.min(weld[p], weld[q]);
+        const e1 = Math.max(weld[p], weld[q]);
+        const k = e0 * 4194304 + e1;
+        const list = edgeTris.get(k);
+        if (list) list.push(t);
+        else edgeTris.set(k, [t]);
+      }
+    }
+    const neighbours = (t) => {
+      const out = [];
+      for (const [p, q] of [
+        [index[t * 3], index[t * 3 + 1]],
+        [index[t * 3 + 1], index[t * 3 + 2]],
+        [index[t * 3 + 2], index[t * 3]],
+      ]) {
+        const e0 = Math.min(weld[p], weld[q]);
+        const e1 = Math.max(weld[p], weld[q]);
+        for (const n of edgeTris.get(e0 * 4194304 + e1) || []) if (n !== t) out.push(n);
+      }
+      return out;
+    };
+
+    const isLens = new Uint8Array(nT);
+    const prevSide = mat.side;
+    mat.side = THREE.DoubleSide;
+    for (const side of [-1, 1]) {
+      const cx = side * W * 0.25;
+      ray.set(new THREE.Vector3(cx, -2, 80), new THREE.Vector3(0, 0, -1));
+      const seeds = ray
+        .intersectObject(mesh, false)
+        .filter((hit) => hit.point.z > -14 && hit.faceIndex != null)
+        .map((hit) => hit.faceIndex);
+      if (!seeds.length) continue;
+      const s0 = seeds[0];
+      const sc = [col[s0 * 3], col[s0 * 3 + 1], col[s0 * 3 + 2]];
+      const region = [];
+      const seen = new Uint8Array(nT);
+      const queue = [...seeds];
+      for (const s of seeds) seen[s] = 1;
+      const cap = nT * 0.45;
+      while (queue.length && region.length < cap) {
+        const t = queue.pop();
+        const dr = col[t * 3] - sc[0];
+        const dg = col[t * 3 + 1] - sc[1];
+        const db = col[t * 3 + 2] - sc[2];
+        const x = cen[t * 3];
+        if (dr * dr + dg * dg + db * db > 40 * 40) continue;
+        if (Math.sign(x) !== side || Math.abs(x) > W * 0.5 - 2 || cen[t * 3 + 2] < -14) continue;
+        region.push(t);
+        for (const n of neighbours(t)) {
+          if (!seen[n]) {
+            seen[n] = 1;
+            queue.push(n);
+          }
+        }
+      }
+      let x0 = Infinity;
+      let x1 = -Infinity;
+      for (const t of region) {
+        x0 = Math.min(x0, cen[t * 3]);
+        x1 = Math.max(x1, cen[t * 3]);
+      }
+      const span = x1 - x0;
+      // A real lens spans roughly a quarter to a half of the frame width; anything else leaked.
+      if (region.length < 8 || span < W * 0.18 || span > W * 0.5) continue;
+      for (const t of region) isLens[t] = 1;
+    }
+    mat.side = prevSide;
+
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    let n = 0;
+    for (let t = 0; t < nT; t += 1) {
+      if (!isLens[t]) continue;
+      r += col[t * 3];
+      g += col[t * 3 + 1];
+      b += col[t * 3 + 2];
+      n += 1;
+    }
+    if (!n) continue;
+    r /= n;
+    g /= n;
+    b /= n;
+
+    // Triangles straddle the painted lens edge, so the cut happens per texel: the grown region
+    // plus two rings of neighbours bound where to look, texture colour decides what is glass.
+    const near = isLens.slice();
+    for (let ring = 0; ring < 2; ring += 1) {
+      const add = [];
+      for (let t = 0; t < nT; t += 1) {
+        if (!near[t]) continue;
+        for (const nb of neighbours(t)) if (!near[nb] && cen[nb * 3 + 2] > -14) add.push(nb);
+      }
+      for (const t of add) near[t] = 1;
+    }
+    cctx.clearRect(0, 0, tw, th);
+    cctx.fillStyle = "#fff";
+    cctx.strokeStyle = "#fff";
+    cctx.lineWidth = 1.5;
+    const lensIdx = [];
+    const uvPx = (i) => {
+      const vv = uvAttr.getY(i);
+      return [uvAttr.getX(i) * tw, (flipY ? 1 - vv : vv) * th];
+    };
+    for (let t = 0; t < nT; t += 1) {
+      if (!near[t]) continue;
+      const a = index[t * 3];
+      const bb = index[t * 3 + 1];
+      const c = index[t * 3 + 2];
+      lensIdx.push(a, bb, c);
+      const [ax, ay] = uvPx(a);
+      const [bx, by] = uvPx(bb);
+      const [qx, qy] = uvPx(c);
+      cctx.beginPath();
+      cctx.moveTo(ax, ay);
+      cctx.lineTo(bx, by);
+      cctx.lineTo(qx, qy);
+      cctx.closePath();
+      cctx.fill();
+      cctx.stroke();
+    }
+    const area = cctx.getImageData(0, 0, tw, th).data;
+    const lv = new Uint8Array(tw * th);
+    for (let p = 0; p < tw * th; p += 1) {
+      const o = p * 4;
+      if (area[o + 3] === 0) continue;
+      const dr = texel[o] - r;
+      const dg = texel[o + 1] - g;
+      const db = texel[o + 2] - b;
+      const d = Math.sqrt(dr * dr + dg * dg + db * db);
+      lv[p] = Math.round((1 - THREE.MathUtils.smoothstep(d, 30, 58)) * 255);
+    }
+    // Baked reflections and specks differ in colour from the glass; frame-coloured texels that the
+    // glass encloses in UV space (not connected to anything outside the lens area) are glass too.
+    const isFrame = (p) => area[p * 4 + 3] > 0 && lv[p] < 128;
+    const reached = new Uint8Array(tw * th);
+    const stack = [];
+    for (let p = 0; p < tw * th; p += 1) {
+      if (!isFrame(p)) continue;
+      const x = p % tw;
+      const y = (p - x) / tw;
+      const open =
+        x === 0 || y === 0 || x === tw - 1 || y === th - 1 ||
+        !area[(p - 1) * 4 + 3] || !area[(p + 1) * 4 + 3] || !area[(p - tw) * 4 + 3] || !area[(p + tw) * 4 + 3];
+      if (open) {
+        reached[p] = 1;
+        stack.push(p);
+      }
+    }
+    while (stack.length) {
+      const p = stack.pop();
+      const x = p % tw;
+      for (const q of [x > 0 ? p - 1 : -1, x < tw - 1 ? p + 1 : -1, p - tw, p + tw]) {
+        if (q < 0 || q >= tw * th || reached[q] || !isFrame(q)) continue;
+        reached[q] = 1;
+        stack.push(q);
+      }
+    }
+    const lensPx = new Uint8Array(tw * th * 4);
+    const framePx = new Uint8Array(tw * th * 4);
+    for (let p = 0; p < tw * th; p += 1) {
+      const o = p * 4;
+      const k = isFrame(p) && !reached[p] ? 255 : lv[p];
+      lensPx[o] = lensPx[o + 1] = lensPx[o + 2] = k;
+      framePx[o] = framePx[o + 1] = framePx[o + 2] = 255 - k;
+      lensPx[o + 3] = framePx[o + 3] = 255;
+    }
+    const maskTex = (px) => {
+      const tex = new THREE.DataTexture(px, tw, th, THREE.RGBAFormat);
+      tex.flipY = false;
+      tex.magFilter = THREE.LinearFilter;
+      tex.minFilter = THREE.LinearFilter;
+      tex.needsUpdate = true;
+      return tex;
+    };
+    mat.alphaMap = maskTex(framePx);
+    mat.alphaTest = 0.5;
+    mat.needsUpdate = true;
+
+    const lensGeo = new THREE.BufferGeometry();
+    for (const [name, attr] of Object.entries(geo.attributes)) lensGeo.setAttribute(name, attr);
+    lensGeo.setIndex(lensIdx);
+    const lensBox = { [-1]: new THREE.Box3(), [1]: new THREE.Box3() };
+    for (let t = 0; t < nT; t += 1) {
+      if (!isLens[t]) continue;
+      for (const i of [index[t * 3], index[t * 3 + 1], index[t * 3 + 2]]) {
+        v.set(wp[i * 3], wp[i * 3 + 1], wp[i * 3 + 2]);
+        lensBox[Math.sign(cen[t * 3]) || 1].expandByPoint(v);
+      }
+    }
+    const lensMask = maskTex(lensPx);
+    for (const glassMat of glassMaterials(lensMask, [r, g, b], lensBox[-1], lensBox[1])) {
+      glassMat.userData.bakedGlass = true;
+      const glass = new THREE.Mesh(lensGeo, glassMat);
+      glass.name = "lens_baked";
+      glass.position.copy(mesh.position);
+      glass.quaternion.copy(mesh.quaternion);
+      glass.scale.copy(mesh.scale);
+      mesh.parent.add(glass);
+    }
+  }
+}
+
+/**
+ * Two-pass lens glass. Pass 1 multiplies what is behind by the lens transmission colour, so eyes and
+ * skin keep their contrast like through real tinted glass. Pass 2 adds reflections from a base-curve
+ * lens (sky gradient, fresnel rim, a sliding highlight band) that move as the head turns. The stencil
+ * applies each pass once per pixel, even where the lens shell's front and back surfaces overlap.
+ */
+function glassMaterials(mask, rgb, boxL, boxR) {
+  const [r, g, b] = rgb.map((c) => c / 255);
+  const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+  const dark = luma < 120 / 255;
+  const peak = Math.max(r, g, b, 1e-3);
+  const transmit = dark ? THREE.MathUtils.clamp(0.18 + luma * 0.9, 0.3, 0.6) : 0.94;
+  const hue = new THREE.Color(r / peak, g / peak, b / peak).lerp(new THREE.Color(1, 1, 1), dark ? 0.4 : 0.85);
+  const tint = hue.multiplyScalar(transmit);
+  const lensUniform = (box) => {
+    const c = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3());
+    const s = box.isEmpty() ? new THREE.Vector3(25, 20, 1) : box.getSize(new THREE.Vector3());
+    return new THREE.Vector4(c.x, c.y, Math.max(8, s.x / 2), Math.max(8, s.y / 2));
+  };
+  const uniforms = {
+    uMask: { value: mask },
+    uTint: { value: tint },
+    uLensL: { value: lensUniform(boxL) },
+    uLensR: { value: lensUniform(boxR) },
+    uStrength: { value: dark ? 1.0 : 0.75 },
+  };
+  const vertexShader = `
+    uniform vec4 uLensL;
+    uniform vec4 uLensR;
+    varying vec2 vUv;
+    varying vec3 vN;
+    varying vec3 vV;
+    void main() {
+      vUv = uv;
+      vec4 lens = position.x < 0.0 ? uLensL : uLensR;
+      vec2 q = (position.xy - lens.xy) / lens.zw;
+      vN = normalize(normalMatrix * normalize(vec3(q.x * 0.38, q.y * 0.3, 1.0)));
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      vV = projectionMatrix[2][3] == 0.0 ? vec3(0.0, 0.0, 1.0) : normalize(-mv.xyz);
+      gl_Position = projectionMatrix * mv;
+    }`;
+  const once = (bit) => ({
+    stencilWrite: true,
+    stencilRef: bit,
+    stencilFuncMask: bit,
+    stencilWriteMask: bit,
+    stencilFunc: THREE.NotEqualStencilFunc,
+    stencilZPass: THREE.ReplaceStencilOp,
+  });
+  const tintMat = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader,
+    fragmentShader: `
+      uniform sampler2D uMask;
+      uniform vec3 uTint;
+      varying vec2 vUv;
+      void main() {
+        float m = texture2D(uMask, vUv).g;
+        if (m < 0.02) discard;
+        gl_FragColor = vec4(mix(vec3(1.0), uTint, m), 1.0);
+      }`,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.CustomBlending,
+    blendEquation: THREE.AddEquation,
+    blendSrc: THREE.ZeroFactor,
+    blendDst: THREE.SrcColorFactor,
+    ...once(1),
+  });
+  const reflectMat = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader,
+    fragmentShader: `
+      uniform sampler2D uMask;
+      uniform float uStrength;
+      varying vec2 vUv;
+      varying vec3 vN;
+      varying vec3 vV;
+      void main() {
+        float m = texture2D(uMask, vUv).g;
+        if (m < 0.02) discard;
+        vec3 n = normalize(vN);
+        vec3 v = normalize(vV);
+        float ndv = clamp(dot(n, v), 0.0, 1.0);
+        float fres = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
+        vec3 rf = reflect(-v, n);
+        float sky = smoothstep(-0.2, 0.7, rf.y);
+        float band = exp(-pow((rf.x * 0.6 + rf.y - 0.22) / 0.09, 2.0));
+        vec3 env = mix(vec3(0.03), vec3(0.62, 0.68, 0.76), sky) + vec3(0.32) * band;
+        gl_FragColor = vec4(env * (0.12 + 2.5 * fres) * uStrength * m, 1.0);
+      }`,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    ...once(2),
+  });
+  return [tintMat, reflectMat];
+}
+
+/** Inner x (mm) of the temples of an uploaded model: the head occluder must stay inside it. */
+function glbTempleInnerX(model) {
+  model.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(model);
+  const depth = box.max.z - box.min.z;
+  const xs = [];
+  const v = new THREE.Vector3();
+  model.traverse((n) => {
+    if (!n.isMesh || !n.visible || /lens|glass/i.test(n.name)) return;
+    const pos = n.geometry.attributes.position;
+    const stride = Math.max(1, Math.floor(pos.count / 6000));
+    for (let i = 0; i < pos.count; i += stride) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(n.matrixWorld);
+      if (v.z < -25 && v.z > box.max.z - depth * 0.7) xs.push(Math.abs(v.x));
+    }
+  });
+  if (xs.length < 20) return 0;
+  xs.sort((a, b) => a - b);
+  return xs[Math.floor(xs.length * 0.03)];
+}
+
+/**
+ * Depth (head-local z, mm) where the arms of an uploaded model start curling down behind the ear:
+ * the top edge of the arm leaves the straight line it follows from the hinge. Null when the arms
+ * have no ear hook.
+ */
+function glbEarHookZ(model, W) {
+  const BIN = 4;
+  const bins = new Map();
+  let depth = 0;
+  const v = new THREE.Vector3();
+  model.traverse((n) => {
+    if (!n.isMesh || /lens|glass/i.test(n.name)) return;
+    const pos = n.geometry.attributes.position;
+    const stride = Math.max(1, Math.floor(pos.count / 40000));
+    for (let i = 0; i < pos.count; i += stride) {
+      v.fromBufferAttribute(pos, i);
+      if (Math.abs(v.x) < W * 0.3 || v.z > -20) continue;
+      depth = Math.max(depth, -v.z);
+      const b = Math.floor(-v.z / BIN);
+      const ys = bins.get(b);
+      if (ys) ys.push(v.y);
+      else bins.set(b, [v.y]);
+    }
+  });
+  if (depth < 70) return null;
+  const top = [];
+  for (const [b, ys] of bins) {
+    if (ys.length < 4) continue;
+    ys.sort((a, c) => a - c);
+    top.push([(b + 0.5) * BIN, ys[Math.floor(ys.length * 0.9)]]);
+  }
+  top.sort((a, c) => a[0] - c[0]);
+  const front = top.filter(([d]) => d <= depth * 0.55);
+  if (front.length < 4) return null;
+  const md = front.reduce((s, [d]) => s + d, 0) / front.length;
+  const my = front.reduce((s, [, y]) => s + y, 0) / front.length;
+  const slope =
+    front.reduce((s, [d, y]) => s + (d - md) * (y - my), 0) / front.reduce((s, [d]) => s + (d - md) ** 2, 0);
+  const drop = ([d, y]) => my + slope * (d - md) - y;
+  let hook = null;
+  let deepest = 0;
+  for (let i = top.length - 1; i >= 0 && top[i][0] > depth * 0.55; i -= 1) {
+    const dr = drop(top[i]);
+    if (dr < 2.5) break;
+    deepest = Math.max(deepest, dr);
+    hook = top[i][0];
+  }
+  return hook !== null && deepest >= 6 ? -hook : null;
+}
+
 /** Load and normalise a real 3D .glb eyewear model into head-local millimetres. */
 async function buildGlbGlasses(manifest) {
   const [gltf, frontTex] = await Promise.all([
@@ -470,6 +1012,9 @@ async function buildGlbGlasses(manifest) {
   let modelHeightMm = manifest.heightMm || W / (manifest.aspect || 2.8);
   let bendMm = W * 0.055;
   let straightMm = ((manifest.temple && manifest.temple.lengthMm) || 145) * 0.74;
+  let templeInnerX = 0;
+  const templeSplayUniform = { value: 0 };
+  const templeFadeUniform = { value: 1.0 };
 
   model.updateMatrixWorld(true);
   if (isAuto) {
@@ -507,19 +1052,109 @@ async function buildGlbGlasses(manifest) {
     model.position.set(-center.x, -bridgeY, -box.max.z);
     modelHeightMm = size.y || W / 2.8;
     straightMm = Math.max(70, (size.z || 140) * 0.72);
+    // Bake every transform into the vertices so mesh-local space is head-local mm; the temple
+    // splay below bends geometry in that space.
+    model.updateMatrixWorld(true);
+    const nodes = [];
+    model.traverse((n) => nodes.push([n, n.matrixWorld.clone()]));
+    for (const [n, m] of nodes) {
+      if (n.isMesh && n.geometry) {
+        n.geometry = n.geometry.clone().applyMatrix4(m);
+        if (!n.geometry.attributes.normal) n.geometry.computeVertexNormals();
+      }
+      n.position.set(0, 0, 0);
+      n.quaternion.identity();
+      n.scale.set(1, 1, 1);
+    }
+    model.updateMatrixWorld(true);
+    // Image-to-3D models guess temple length; stretch the arms to the catalogue length.
+    const templeMm = manifest.sizes && manifest.sizes.temple;
+    if (templeMm && size.z > 40) {
+      const k = THREE.MathUtils.clamp(templeMm / size.z, 0.9, 1.25);
+      model.traverse((n) => {
+        if (!n.isMesh) return;
+        const pos = n.geometry.attributes.position;
+        for (let i = 0; i < pos.count; i += 1) {
+          const z = pos.getZ(i);
+          if (z < -GLB_HINGE_DEPTH) pos.setZ(i, -GLB_HINGE_DEPTH + (z + GLB_HINGE_DEPTH) * k);
+        }
+        pos.needsUpdate = true;
+        n.geometry.computeBoundingBox();
+        n.geometry.computeBoundingSphere();
+      });
+      straightMm = Math.max(70, size.z * k * 0.72);
+    }
+    // On a face the arm ends where it meets the ear: the behind-ear hook is never drawn.
+    const hookZ = glbEarHookZ(model, W);
+    splitBakedGlass(model, W);
+    templeInnerX = glbTempleInnerX(model);
+    model.traverse((n) => {
+      if (!n.isMesh || /lens|glass/i.test(n.name)) return;
+      const pos = n.geometry.attributes.position;
+      const bend = new Float32Array(pos.count);
+      for (let i = 0; i < pos.count; i += 1) {
+        const x = pos.getX(i);
+        const z = pos.getZ(i);
+        const outer = THREE.MathUtils.smoothstep(Math.abs(x), W * 0.3, W * 0.42);
+        bend[i] = Math.sign(x) * Math.max(0, -z - GLB_HINGE_DEPTH) * outer;
+      }
+      n.geometry.setAttribute("templeBend", new THREE.BufferAttribute(bend, 1));
+      const mats = Array.isArray(n.material) ? n.material : [n.material];
+      for (const m of mats) {
+        if (!m) continue;
+        m.onBeforeCompile = (shader) => {
+          shader.uniforms.templeSplay = templeSplayUniform;
+          shader.vertexShader = shader.vertexShader
+            .replace(
+              "#include <common>",
+              "#include <common>\nattribute float templeBend;\nuniform float templeSplay;\nvarying float vTempleZ;",
+            )
+            .replace(
+              "#include <begin_vertex>",
+              "#include <begin_vertex>\ntransformed.x += templeBend * templeSplay;\nvTempleZ = position.z;",
+            );
+          if (hookZ === null) return;
+          shader.uniforms.uLiveFade = templeFadeUniform;
+          shader.uniforms.uFadeStart = { value: hookZ + 7 };
+          shader.uniforms.uFadeEnd = { value: hookZ };
+          shader.fragmentShader = shader.fragmentShader
+            .replace(
+              "#include <common>",
+              "#include <common>\nuniform float uLiveFade;\nuniform float uFadeStart;\nuniform float uFadeEnd;\nvarying float vTempleZ;",
+            )
+            .replace(
+              "#include <alphatest_fragment>",
+              // These materials are opaque: alpha carries the fade only, never the texture's alpha.
+              "#include <alphatest_fragment>\nfloat tf = uLiveFade > 0.5 ? smoothstep(uFadeEnd, uFadeStart, vTempleZ) : 1.0;\nif (tf < 0.02) discard;\ndiffuseColor.a = tf;",
+            );
+        };
+        m.customProgramCacheKey = () => (hookZ === null ? "glbTempleSplay" : "glbTempleSplayFade");
+        m.userData.templeFade = hookZ !== null;
+        m.needsUpdate = true;
+      }
+    });
   }
 
-  const templeFadeUniform = { value: 1.0 };
   const liftMats = [];
   model.traverse((node) => {
     if (!node.isMesh) return;
     const isPad = /nose_pad/i.test(node.name);
     const isLensNode = /lens|glass/i.test(node.name);
     const isTempleNode = /temple_(left|right)/i.test(node.name);
+    // Auto-GLB: drop the solid glass mesh (its rim edge reads as a second ring inside the
+    // frame). Light glare alone is enough for a 3D glass feel.
+    if (isAuto && isLensNode) {
+      node.visible = false;
+      return;
+    }
     const mats = Array.isArray(node.material) ? node.material : [node.material];
     let hasGlass = false;
     const nextMats = mats.map((mat) => {
       if (!mat) return mat;
+      if (mat.userData.bakedGlass) {
+        hasGlass = true;
+        return mat;
+      }
       const isTransparent =
         isLensNode ||
         mat.transparent ||
@@ -552,7 +1187,12 @@ async function buildGlbGlasses(manifest) {
       } else {
         if ("emissive" in mat) liftMats.push(mat);
         if (isAuto && isTempleNode) {
-          attachTempleFade(mat, -straightMm * 0.94 * 0.001, -straightMm * 1.18 * 0.001, templeFadeUniform);
+          // The arm ends where it meets the ear: the behind-ear hook is never drawn.
+          attachTempleFade(mat, -straightMm * 0.93 * 0.001, -straightMm * 1.0 * 0.001, templeFadeUniform);
+        } else if (mat.userData.templeFade) {
+          // Alpha-blended so the arm end fades out instead of stopping at a hard edge.
+          mat.transparent = true;
+          mat.depthWrite = true;
         }
       }
       return mat;
@@ -572,7 +1212,7 @@ async function buildGlbGlasses(manifest) {
     shadowMat = new THREE.MeshBasicMaterial({
       map: shadow.tex,
       transparent: true,
-      opacity: 0.2,
+      opacity: 0.28,
       depthWrite: false,
       depthTest: false,
     });
@@ -585,7 +1225,7 @@ async function buildGlbGlasses(manifest) {
 
   // Subtle nose-pad contact shadows ground the 3D frame onto the skin.
   const blob = blobTexture();
-  const noseMat = new THREE.MeshBasicMaterial({ map: blob, transparent: true, opacity: 0.24, depthWrite: false, depthTest: false });
+  const noseMat = new THREE.MeshBasicMaterial({ map: blob, transparent: true, opacity: 0.32, depthWrite: false, depthTest: false });
   for (const side of [-1, 1]) {
     const pad = new THREE.Mesh(new THREE.PlaneGeometry(9, 15), noseMat);
     pad.position.set(side * 7.5, -9, -5);
@@ -624,9 +1264,10 @@ async function buildGlbGlasses(manifest) {
       }
     }
   }
-
   root.userData = {
     isGlb: true,
+    templeInnerX,
+    templeSplayUniform,
     widthMm: W,
     heightMm: modelHeightMm,
     bend: bendMm,
@@ -729,7 +1370,7 @@ export async function buildGlasses(manifest) {
   const shadowMat = new THREE.MeshBasicMaterial({
     map: shadow.tex,
     transparent: true,
-    opacity: 0.22,
+    opacity: 0.3,
     depthWrite: false,
     depthTest: false,
   });
@@ -739,7 +1380,7 @@ export async function buildGlasses(manifest) {
   skinShadows.add(shadowMesh);
 
   const blob = blobTexture();
-  const noseMat = new THREE.MeshBasicMaterial({ map: blob, transparent: true, opacity: 0.28, depthWrite: false, depthTest: false });
+  const noseMat = new THREE.MeshBasicMaterial({ map: blob, transparent: true, opacity: 0.36, depthWrite: false, depthTest: false });
   for (const side of [-1, 1]) {
     const pad = new THREE.Mesh(new THREE.PlaneGeometry(9, 15), noseMat);
     pad.position.set(bridge.x + side * 7.5, bridge.y - 9, -5);
@@ -767,6 +1408,18 @@ export async function buildGlasses(manifest) {
       mesh.renderOrder = 4;
       face.add(mesh);
       glareMats.push(glareMat);
+    }
+  }
+
+  // Real lens optics (mild refraction) sampled from the camera/photo feed.
+  const refracts = [];
+  const refractMats = [];
+  for (const lens of manifest.lenses || []) {
+    const mesh = lensRefraction(lens, W, H, bend, refractMats);
+    if (mesh) {
+      mesh.visible = false;
+      face.add(mesh);
+      refracts.push(mesh);
     }
   }
 
@@ -834,7 +1487,8 @@ export async function buildGlasses(manifest) {
       // Fade only inside the ear hook so the visible run keeps its real end shape up to the ear.
       attachTempleFade(armMat, -straightLen * 0.98, -(straightLen + (real.length - straightLen) * 0.75), templeFadeUniform);
     } else {
-      attachTempleFade(armMat, -straightLen * 0.94, -straightLen * 1.18, templeFadeUniform);
+      // End the arm at the ear the way Fittingbox does: the behind-ear hook is never drawn.
+      attachTempleFade(armMat, -straightLen * 0.93, -straightLen * 1.0, templeFadeUniform);
     }
     liftMats.push(armMat);
     const geo = real ? real.geo : templeGeometry(cfg.length, cfg.h0, cfg.h1, cfg.thick, side, cfg.metal);
@@ -878,6 +1532,8 @@ export async function buildGlasses(manifest) {
     skinShadows,
     templeShadows,
     glare: { tex: glareTex, mats: glareMats },
+    refracts,
+    refractMats,
   };
   return root;
 }
@@ -944,6 +1600,132 @@ export function createTryOn(canvas) {
   faceOccluder.visible = false;
   faceOccluder.frustumCulled = false;
   scene.add(faceOccluder);
+
+  // Hair occlusion from MediaPipe Selfie Multiclass: temples slide UNDER the hair like real
+  // glasses instead of lying on top of it (the biggest realism gap in 3/4 and side views).
+  const hairRaw = document.createElement("canvas");
+  const hairRawCtx = hairRaw.getContext("2d", { willReadFrequently: true });
+  const hairCanvas = document.createElement("canvas");
+  hairCanvas.width = 128;
+  hairCanvas.height = 128;
+  const hairCtx = hairCanvas.getContext("2d");
+  const hairTex = new THREE.CanvasTexture(hairCanvas);
+  hairTex.wrapS = THREE.RepeatWrapping;
+  const hairMat = new THREE.MeshBasicMaterial({
+    map: hairTex,
+    colorWrite: false,
+    alphaTest: 0.45,
+    depthWrite: true,
+    side: THREE.DoubleSide,
+  });
+  // Opt-in for long hair falling over the temples: short hair lies flat under a real temple
+  // and the mask's sideburn/hairline false positives slice the arm, so it is off by default.
+  const HAIR_DEPTH = 8;
+  let hairEnabled = false;
+  const hairMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), hairMat);
+  hairMesh.position.z = -HAIR_DEPTH;
+  hairMesh.renderOrder = -1;
+  hairMesh.visible = false;
+  hairMesh.frustumCulled = false;
+  scene.add(hairMesh);
+
+  // Film-grain overlay: the rendered glasses inherit the same sensor noise as the photo/video,
+  // which removes the clean-CG "sticker" look in both live and photo modes.
+  const grainTex = grainTexture();
+  const grainMat = new THREE.MeshBasicMaterial({
+    map: grainTex,
+    transparent: true,
+    opacity: 0.045,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const grainMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), grainMat);
+  grainMesh.renderOrder = 99;
+  grainMesh.visible = false;
+  grainMesh.frustumCulled = false;
+  scene.add(grainMesh);
+
+  const HAIR_MODEL_URL = "/static/vendor/mediapipe/selfie_multiclass_256x256.tflite";
+  let hairSeg = null;
+  let hairSegPromise = null;
+  let hairLastT = 0;
+  let hairHas = false;
+
+  function hairSegmenter() {
+    if (hairSeg) return Promise.resolve(hairSeg);
+    if (!hairSegPromise) {
+      hairSegPromise = (async () => {
+        const mp = await import("/static/vendor/mediapipe/vision_bundle.mjs");
+        const vision = await mp.FilesetResolver.forVisionTasks("/static/vendor/mediapipe/wasm");
+        const opts = (delegate) => ({
+          baseOptions: { modelAssetPath: HAIR_MODEL_URL, delegate },
+          runningMode: "VIDEO",
+          outputCategoryMask: true,
+          outputConfidenceMasks: false,
+        });
+        try {
+          return await mp.ImageSegmenter.createFromOptions(vision, opts("GPU"));
+        } catch {
+          return mp.ImageSegmenter.createFromOptions(vision, opts("CPU"));
+        }
+      })().catch(() => null);
+    }
+    return hairSegPromise.then((seg) => {
+      hairSeg = seg;
+      return seg;
+    });
+  }
+
+  async function updateHair(now) {
+    if (!hairEnabled || !lightSource || mode === "preview") return;
+    if (hairLastT && now - hairLastT < 220) return;
+    hairLastT = now;
+    const seg = await hairSegmenter();
+    if (!seg || !lightSource) return;
+    let mask = null;
+    try {
+      const out = seg.segmentForVideo(lightSource, now);
+      mask = out && out.categoryMask;
+    } catch {
+      return;
+    }
+    if (!mask) return;
+    const w = mask.width;
+    const h = mask.height;
+    const cats = mask.getAsUint8Array();
+    if (hairRaw.width !== w || hairRaw.height !== h) {
+      hairRaw.width = w;
+      hairRaw.height = h;
+    }
+    const img = hairRawCtx.createImageData(w, h);
+    const px = img.data;
+    for (let i = 0; i < cats.length; i += 1) {
+      if (cats[i] === 1) px[i * 4 + 3] = 255;
+    }
+    if (typeof mask.close === "function") mask.close();
+    hairRawCtx.putImageData(img, 0, 0);
+    // Downscale 256→128 with smoothing: soft, feathered occlusion edges for free.
+    hairCtx.clearRect(0, 0, hairCanvas.width, hairCanvas.height);
+    hairCtx.drawImage(hairRaw, 0, 0, hairCanvas.width, hairCanvas.height);
+    // Shrink slightly so cheek/sideburn false-positives don't slice the temple mid-arm;
+    // temples should only tuck under true outer hair near the ear.
+    hairCtx.globalCompositeOperation = "destination-in";
+    hairCtx.filter = "blur(1.5px)";
+    hairCtx.drawImage(hairCanvas, 0, 0);
+    hairCtx.filter = "none";
+    hairCtx.globalCompositeOperation = "source-over";
+    hairTex.needsUpdate = true;
+    hairHas = true;
+    hairMesh.visible = hairEnabled && mode !== "preview";
+  }
+
+  function setHairOcclusion(on) {
+    hairEnabled = Boolean(on);
+    hairLastT = 0;
+    hairMesh.visible = hairEnabled && hairHas && mode !== "preview";
+    if (hairEnabled && lightSource) updateHair(performance.now()).then(() => render());
+    else render();
+  }
   // Lightweight 24×18 offscreen sampler for real-time room light, colour-temp & camera black-level estimation.
   const lightCanvas = document.createElement("canvas");
   lightCanvas.width = 24;
@@ -1012,6 +1794,13 @@ export function createTryOn(canvas) {
     liveCam.updateProjectionMatrix();
     const bgScale = (f + 3000) / f;
     bg.scale.set(viewW * bgScale, viewH * bgScale, 1);
+    const hairScale = (f + HAIR_DEPTH) / f;
+    hairMesh.scale.set(viewW * hairScale, viewH * hairScale, 1);
+    // Grain quad floats in front of the glasses; depth test is off so only render order matters.
+    grainMesh.position.z = 40;
+    grainMesh.scale.set((viewW * (f - 40)) / f, (viewH * (f - 40)) / f, 1);
+    const tile = Math.max(viewW, viewH) / 256;
+    grainTex.repeat.set(tile, tile);
     persp.aspect = viewW / viewH;
     persp.updateProjectionMatrix();
   }
@@ -1027,8 +1816,19 @@ export function createTryOn(canvas) {
     tex.wrapS = THREE.RepeatWrapping;
     tex.repeat.x = mirror ? -1 : 1;
     tex.offset.x = mirror ? 1 : 0;
+    hairTex.repeat.x = mirror ? -1 : 1;
+    hairTex.offset.x = mirror ? 1 : 0;
+    hairHas = false;
+    hairLastT = 0;
+    hairMesh.visible = false;
     bgMat.map = tex;
     bgMat.needsUpdate = true;
+    if (glasses && glasses.userData.refractMats) {
+      for (const m of glasses.userData.refractMats) {
+        m.uniforms.tBg.value = tex;
+        m.uniforms.uMirror.value = mirror ? 1 : 0;
+      }
+    }
     if (glasses) glasses.userData.face.scale.x = mirror ? -1 : 1;
     resetTracking();
     resetCalibration();
@@ -1045,6 +1845,16 @@ export function createTryOn(canvas) {
     }
     if (glasses.userData.templeFadeUniform) {
       glasses.userData.templeFadeUniform.value = mode === "preview" ? 0.0 : 1.0;
+    }
+    if (glasses.userData.refracts) {
+      const on = mode !== "preview";
+      glasses.userData.refracts.forEach((m) => (m.visible = on));
+      if (on && bgMat.map) {
+        for (const m of glasses.userData.refractMats) {
+          m.uniforms.tBg.value = bgMat.map;
+          m.uniforms.uMirror.value = mirror ? 1 : 0;
+        }
+      }
     }
     head.add(glasses);
     fit = { offsetY: 0, offsetZ: 0, scale: 1, ...(manifest.fit || {}) };
@@ -1267,10 +2077,10 @@ export function createTryOn(canvas) {
       );
     }
     if (glasses && glasses.userData.shadowMat) {
-      glasses.userData.shadowMat.opacity = THREE.MathUtils.clamp(0.14 + luma * 0.14, 0.14, 0.27);
+      glasses.userData.shadowMat.opacity = THREE.MathUtils.clamp(0.2 + luma * 0.18, 0.2, 0.38);
     }
     if (glasses && glasses.userData.templeShadowMat) {
-      glasses.userData.templeShadowMat.opacity = THREE.MathUtils.clamp(0.10 + luma * 0.12, 0.10, 0.22);
+      glasses.userData.templeShadowMat.opacity = THREE.MathUtils.clamp(0.16 + luma * 0.14, 0.16, 0.32);
     }
   }
 
@@ -1353,6 +2163,7 @@ export function createTryOn(canvas) {
       if (now - lastSeen > LOST_FACE_MS) {
         head.visible = false;
         faceOccluder.visible = false;
+        hairMesh.visible = false;
         have = false;
       }
       return false;
@@ -1410,6 +2221,7 @@ export function createTryOn(canvas) {
     layout(zFront, THREE.MathUtils.clamp(filters.ear.filter(faceHalf, dt), 60, 74));
     updateFaceOccluder(lm, z, head.scale.x);
     estimateLight(lm, now);
+    updateHair(now);
     updateGlare(head.quaternion);
     return true;
   }
@@ -1439,7 +2251,17 @@ export function createTryOn(canvas) {
       // Keep the sculpted head occluder snug against the temple channel (channel recess is -6.5%).
       occX = Math.max(54, Math.min(faceHalf, hx + 2.5));
     } else if (u.isGlb) {
-      occX = Math.max(52, Math.min(faceHalf - 1, (u.widthMm / 2) * s));
+      // One-piece uploaded models: bend the arms out so they reach the side of the head at the
+      // ear, and keep the head occluder inside their inner edge so it never swallows them.
+      if (u.templeInnerX) {
+        const inner = u.templeInnerX * s;
+        const run = Math.max(30, reach - GLB_HINGE_DEPTH * s);
+        u.templeSplayUniform.value =
+          mode === "preview" ? 0 : THREE.MathUtils.clamp((faceHalf + 3 - inner) / run, 0, 0.12);
+        occX = THREE.MathUtils.clamp(inner - 2, 40, Math.max(40, faceHalf - 1));
+      } else {
+        occX = Math.max(52, Math.min(faceHalf - 1, (u.widthMm / 2) * s));
+      }
     }
     occluder.scale.set(occX, 1, 1);
   }
@@ -1460,13 +2282,16 @@ export function createTryOn(canvas) {
     bg.visible = false;
     occluder.visible = false;
     faceOccluder.visible = false;
+    hairMesh.visible = false;
     renderer.setClearColor(clear, 1);
     if (glasses) {
       glasses.userData.face.scale.x = 1;
       if (glasses.userData.skinShadows) glasses.userData.skinShadows.visible = false;
       if (glasses.userData.templeShadows) glasses.userData.templeShadows.forEach((s) => (s.visible = false));
       if (glasses.userData.templeFadeUniform) glasses.userData.templeFadeUniform.value = 0.0;
+      if (glasses.userData.refracts) glasses.userData.refracts.forEach((m) => (m.visible = false));
     }
+    grainMesh.visible = false;
     applyLighting();
     posePreview(0);
   }
@@ -1475,18 +2300,33 @@ export function createTryOn(canvas) {
     mode = "live";
     bg.visible = true;
     occluder.visible = true;
+    hairMesh.visible = hairEnabled && hairHas;
     if (glasses) {
       glasses.userData.face.scale.x = mirror ? -1 : 1;
       if (glasses.userData.skinShadows) glasses.userData.skinShadows.visible = true;
       if (glasses.userData.templeShadows) glasses.userData.templeShadows.forEach((s) => (s.visible = true));
       if (glasses.userData.templeFadeUniform) glasses.userData.templeFadeUniform.value = 1.0;
+      if (glasses.userData.refracts) glasses.userData.refracts.forEach((m) => (m.visible = true));
     }
+    grainMesh.visible = true;
     applyLighting();
     resetTracking();
   }
 
   function render(t = performance.now()) {
     if (mode === "preview") posePreview(Math.sin(t / 1600) * 0.95);
+    if (mode !== "preview" && glasses && glasses.userData.refracts) {
+      // Keep each lens's screen-space centre current so the minification bends toward its middle.
+      for (const m of glasses.userData.refracts) {
+        m.updateWorldMatrix(true, false);
+        tmp.pt.copy(m.userData.center).applyMatrix4(m.matrixWorld).project(liveCam);
+        m.material.uniforms.uCenter.value.set(tmp.pt.x * 0.5 + 0.5, tmp.pt.y * 0.5 + 0.5);
+      }
+    }
+    if (grainMesh.visible && lightSource && lightSource.play) {
+      // Animate the grain in live mode; photos keep one static noise pattern like a real sensor.
+      grainTex.offset.set(Math.random(), Math.random());
+    }
     renderer.render(scene, mode === "preview" ? persp : liveCam);
   }
 
@@ -1510,6 +2350,7 @@ export function createTryOn(canvas) {
     setManualPd,
     setUserOffsetY,
     getUserOffsetY,
+    setHairOcclusion,
     pxPerMm,
     renderer,
   };

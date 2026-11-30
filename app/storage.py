@@ -158,11 +158,22 @@ def product_dir(store_id: str, sku: str) -> Path:
     return PRODUCTS / store_id / sku
 
 
+def _atomic_replace_folder(tmp: Path, folder: Path, sku: str) -> None:
+    """Windows-safe folder swap: MoveFileEx cannot replace a non-empty directory, so the old
+    folder is first renamed aside (.bak), the new one moved in, then the backup removed."""
+    bak = folder.with_name(f".{sku}.bak")
+    shutil.rmtree(bak, ignore_errors=True)
+    if folder.exists():
+        folder.replace(bak)
+    tmp.replace(folder)
+    shutil.rmtree(bak, ignore_errors=True)
+
+
 def save_product(store_id: str, sku: str, meta: dict, asset: Asset, photos: dict[str, bytes]) -> dict:
     folder = product_dir(store_id, sku)
     tmp = folder.with_name(f".{sku}.tmp")
     shutil.rmtree(tmp, ignore_errors=True)
-    tmp.mkdir(parents=True)
+    tmp.mkdir(parents=True, exist_ok=True)
     asset.front.save(tmp / "front.png", "PNG", optimize=True)
     thumb = asset.front.copy()
     thumb.thumbnail((480, 240), Image.LANCZOS)
@@ -188,8 +199,7 @@ def save_product(store_id: str, sku: str, meta: dict, asset: Asset, photos: dict
     }
     (tmp / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
     with _lock:
-        shutil.rmtree(folder, ignore_errors=True)
-        tmp.replace(folder)
+        _atomic_replace_folder(tmp, folder, sku)
     return manifest
 
 
@@ -222,7 +232,7 @@ def save_glb_product(
     folder = product_dir(store_id, sku)
     tmp = folder.with_name(f".{sku}.tmp")
     shutil.rmtree(tmp, ignore_errors=True)
-    tmp.mkdir(parents=True)
+    tmp.mkdir(parents=True, exist_ok=True)
     (tmp / "model.glb").write_bytes(glb_bytes)
     thumb = thumb_image.copy() if thumb_image is not None else _glb_placeholder_thumb()
     thumb.thumbnail((480, 240), Image.LANCZOS)
@@ -241,8 +251,7 @@ def save_glb_product(
     }
     (tmp / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
     with _lock:
-        shutil.rmtree(folder, ignore_errors=True)
-        tmp.replace(folder)
+        _atomic_replace_folder(tmp, folder, sku)
     return manifest
 
 

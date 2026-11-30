@@ -35,6 +35,12 @@ FILES = [
     (WASM / "vision_wasm_nosimd_internal.js", f"{UNPKG}/wasm/vision_wasm_nosimd_internal.js", 50_000),
     (WASM / "vision_wasm_nosimd_internal.wasm", f"{UNPKG}/wasm/vision_wasm_nosimd_internal.wasm", 1_000_000),
     (VENDOR / "face_landmarker.task", MODEL_URL, 1_000_000),
+    (
+        VENDOR / "selfie_multiclass_256x256.tflite",
+        "https://storage.googleapis.com/mediapipe-models/"
+        "image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite",
+        200_000,
+    ),
 ]
 
 

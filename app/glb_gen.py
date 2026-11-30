@@ -194,6 +194,94 @@ def _loop_outward_normals_2d(pts: np.ndarray) -> np.ndarray:
     return np.where(al > 1e-4, avg / np.maximum(al, 1e-4), n2)
 
 
+def _despike_loop(pts: np.ndarray, thresh_mm: float = 0.9) -> np.ndarray:
+    """Remove narrow triangular mask spikes (hinge-area mask tears) from a contour loop."""
+    pts = pts.copy()
+    n = len(pts)
+    if n < 5:
+        return pts
+    for i in range(n):
+        a, b, c = pts[(i - 1) % n], pts[i], pts[(i + 1) % n]
+        mid = (a + c) * 0.5
+        d = float(np.linalg.norm(b - mid))
+        loc = (float(np.linalg.norm(b - a)) + float(np.linalg.norm(c - b))) * 0.5
+        if d > max(thresh_mm, loc * 1.8):
+            pts[i] = mid * 0.7 + b * 0.3
+    return pts
+
+
+def _frame_contour_groups(
+    frame_mask: np.ndarray,
+    w_mm: float,
+    h_mm: float,
+    bridge_xy: tuple[float, float],
+) -> list[dict]:
+    """Supersampled smooth outer+hole contours (mm), shared by the frame solid and the lenses,
+    so the glass boundary always matches the rim opening exactly."""
+    h, w = frame_mask.shape
+    bx_mm = (bridge_xy[0] - 0.5) * w_mm
+    by_mm = (0.5 - bridge_xy[1]) * h_mm
+
+    # 2x supersampled mask turns pixel staircases into silky smooth curves.
+    up = cv2.resize(frame_mask.astype(np.float32), (w * 2, h * 2), interpolation=cv2.INTER_LINEAR)
+    up = cv2.GaussianBlur(up, (0, 0), 1.1)
+    mask_2x = (up > 0.45).astype(np.uint8)
+    contours, hierarchy = cv2.findContours(mask_2x, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
+    if not contours or hierarchy is None:
+        return []
+    hier = hierarchy[0]
+
+    def px2x_to_mm(cnt: np.ndarray) -> np.ndarray:
+        raw = cnt.reshape(-1, 2).astype(np.float64) * 0.5
+        u = raw[:, 0] / max(w - 1, 1)
+        v = raw[:, 1] / max(h - 1, 1)
+        x = (u - 0.5) * w_mm - bx_mm
+        y = (0.5 - v) * h_mm - by_mm
+        return np.stack([x, y], axis=1)
+
+    def clean_contour(cnt: np.ndarray, want_ccw: bool) -> np.ndarray | None:
+        perim = cv2.arcLength(cnt, True)
+        if perim < 16:
+            return None
+        # Fixed sub-pixel tolerance (1.5 px on 2x mask = 0.75 original px) avoids octagonal facets on round rims.
+        eps = min(2.2, max(1.1, 0.00035 * perim))
+        approx = cv2.approxPolyDP(cnt, eps, True)
+        if len(approx) < 3:
+            return None
+        pts = px2x_to_mm(approx)
+        pts = _chaikin_loop(pts, passes=1)
+        pts = _smooth_loop(pts, weight=0.22, passes=2)
+        pts = _despike_loop(pts)
+        pts = _subdivide_loop(pts, max_seg_mm=2.0)
+        pts = _dedup_loop(pts, tol=0.14)
+        if len(pts) < 3:
+            return None
+        area = _signed_area(pts)
+        if abs(area) < 1.5:
+            return None
+        if (area > 0) != want_ccw:
+            pts = pts[::-1].copy()
+        return pts
+
+    groups = []
+    for i, cnt in enumerate(contours):
+        if hier[i][3] != -1 or cv2.contourArea(cnt) < 80:
+            continue
+        outer = clean_contour(cnt, want_ccw=True)
+        if outer is None:
+            continue
+        holes = []
+        child = hier[i][2]
+        while child != -1:
+            if cv2.contourArea(contours[child]) >= 40:
+                hole = clean_contour(contours[child], want_ccw=False)
+                if hole is not None:
+                    holes.append(hole)
+            child = hier[child][0]
+        groups.append({"outer": outer, "holes": holes})
+    return groups
+
+
 def _build_front_frame_mesh(
     frame_mask: np.ndarray,
     w_mm: float,
@@ -211,23 +299,6 @@ def _build_front_frame_mesh(
     # Distance transform (mm) for safe per-vertex bevel clamping on thin metal rims.
     dt_px = cv2.distanceTransform(frame_mask.astype(np.uint8), cv2.DIST_L2, 5)
     mm_per_px = w_mm / max(w, 1)
-
-    # 2x supersampled mask turns pixel staircases into silky smooth curves.
-    up = cv2.resize(frame_mask.astype(np.float32), (w * 2, h * 2), interpolation=cv2.INTER_LINEAR)
-    up = cv2.GaussianBlur(up, (0, 0), 1.1)
-    mask_2x = (up > 0.45).astype(np.uint8)
-    contours, hierarchy = cv2.findContours(mask_2x, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
-    if not contours or hierarchy is None:
-        return None
-    hier = hierarchy[0]
-
-    def px2x_to_mm(cnt: np.ndarray) -> np.ndarray:
-        raw = cnt.reshape(-1, 2).astype(np.float64) * 0.5
-        u = raw[:, 0] / max(w - 1, 1)
-        v = raw[:, 1] / max(h - 1, 1)
-        x = (u - 0.5) * w_mm - bx_mm
-        y = (0.5 - v) * h_mm - by_mm
-        return np.stack([x, y], axis=1)
 
     def mm_to_uv(xy: np.ndarray) -> np.ndarray:
         u = np.clip((xy[:, 0] + bx_mm) / max(w_mm, 1e-3) + 0.5, 0.001, 0.999)
@@ -247,28 +318,9 @@ def _build_front_frame_mesh(
             vals = np.maximum(vals, dt_px[px_y, np.clip(px_x + 1, 0, w - 1)])
         return vals * mm_per_px
 
-    def clean_contour(cnt: np.ndarray, want_ccw: bool) -> np.ndarray | None:
-        perim = cv2.arcLength(cnt, True)
-        if perim < 16:
-            return None
-        # Fixed sub-pixel tolerance (1.5 px on 2x mask = 0.75 original px) avoids octagonal facets on round rims.
-        eps = min(2.2, max(1.1, 0.00035 * perim))
-        approx = cv2.approxPolyDP(cnt, eps, True)
-        if len(approx) < 3:
-            return None
-        pts = px2x_to_mm(approx)
-        pts = _chaikin_loop(pts, passes=1)
-        pts = _smooth_loop(pts, weight=0.22, passes=2)
-        pts = _subdivide_loop(pts, max_seg_mm=3.0)
-        pts = _dedup_loop(pts, tol=0.14)
-        if len(pts) < 3:
-            return None
-        area = _signed_area(pts)
-        if abs(area) < 1.5:
-            return None
-        if (area > 0) != want_ccw:
-            pts = pts[::-1].copy()
-        return pts
+    groups = _frame_contour_groups(frame_mask, w_mm, h_mm, bridge_xy)
+    if not groups:
+        return None
 
     all_pos: list[np.ndarray] = []
     all_nrm: list[np.ndarray] = []
@@ -291,23 +343,8 @@ def _build_front_frame_mesh(
     bevel_z = min(0.45, thick_mm * 0.22)
     bevel_in_max = min(0.32, thick_mm * 0.14)
 
-    for i, cnt in enumerate(contours):
-        if hier[i][3] != -1:
-            continue  # Child contour (hole); handled with its parent.
-        if cv2.contourArea(cnt) < 80:
-            continue
-        outer = clean_contour(cnt, want_ccw=True)
-        if outer is None:
-            continue
-
-        loops = [outer]
-        child = hier[i][2]
-        while child != -1:
-            if cv2.contourArea(contours[child]) >= 40:
-                hole = clean_contour(contours[child], want_ccw=False)
-                if hole is not None:
-                    loops.append(hole)
-            child = hier[child][0]
+    for group in groups:
+        loops = [group["outer"], *group["holes"]]
 
         # Build safe per-loop inset points for the front/back bevel lips.
         inset_loops: list[np.ndarray] = []
@@ -429,46 +466,74 @@ def _build_lens_mesh(
     u = approx[:, 0] / max(w - 1, 1)
     v = approx[:, 1] / max(h - 1, 1)
     boundary = np.stack([(u - 0.5) * w_mm - bx_mm, (0.5 - v) * h_mm - by_mm], axis=1)
-    boundary = _subdivide_loop(boundary, max_seg_mm=3.0)
+    boundary = _subdivide_loop(boundary, max_seg_mm=2.0)
     boundary = _smooth_loop(boundary, weight=0.14, passes=1)
     boundary = _dedup_loop(boundary, tol=0.22)
     if len(boundary) < 6:
         return None
+    return _lens_mesh_from_boundary(boundary, half_w, bend_mm, thick_mm)
 
-    # Interior grid points give smooth spherical curvature across the lens face.
+
+def _build_lens_mesh_from_loop(
+    hole_pts: np.ndarray,
+    w_mm: float,
+    h_mm: float,
+    bridge_xy: tuple[float, float],
+    bend_mm: float,
+    thick_mm: float,
+) -> dict | None:
+    """Lens boundary taken from the frame's own rim opening: the glass fills the hole exactly."""
+    pts = np.asarray(hole_pts, dtype=np.float64)
+    if _signed_area(pts) < 0:
+        pts = pts[::-1].copy()
+    n2 = _loop_outward_normals_2d(pts)
+    # Tuck the glass edge under the rim lip so there is never a hairline gap.
+    boundary = pts + n2 * 0.4
+    return _lens_mesh_from_boundary(boundary, w_mm * 0.5, bend_mm, thick_mm)
+
+
+def _lens_mesh_from_boundary(boundary: np.ndarray, half_w: float, bend_mm: float, thick_mm: float) -> dict | None:
+    """Fan-triangulated smooth domed lens from an exact boundary loop (mm)."""
     x0, y0 = boundary.min(axis=0)
     x1, y1 = boundary.max(axis=0)
     cx, cy = (x0 + x1) * 0.5, (y0 + y1) * 0.5
     rx = max(6.0, (x1 - x0) * 0.5)
     ry = max(6.0, (y1 - y0) * 0.5)
     poly_f32 = boundary.astype(np.float32).reshape(-1, 1, 2)
-    inner_pts: list[list[float]] = []
-    for gx in np.linspace(x0 + 2.5, x1 - 2.5, 7):
-        for gy in np.linspace(y0 + 2.5, y1 - 2.5, 6):
-            if cv2.pointPolygonTest(poly_f32, (float(gx), float(gy)), True) > 2.0:
-                inner_pts.append([float(gx), float(gy)])
 
-    pts_2d = np.vstack([boundary, np.asarray(inner_pts, dtype=np.float64)]) if inner_pts else boundary
-    try:
-        tri = Delaunay(pts_2d)
-    except Exception:  # noqa: BLE001
-        return None
-    simplices = tri.simplices
-    centroids = pts_2d[simplices].mean(axis=1)
-    inside = np.array([cv2.pointPolygonTest(poly_f32, (float(c[0]), float(c[1])), False) >= 0 for c in centroids])
-    tris = simplices[inside]
-    if len(tris) < 2:
-        return None
-
-    # Enforce CCW winding (+Z front face).
-    p0 = pts_2d[tris[:, 0]]
-    p1 = pts_2d[tris[:, 1]]
-    p2 = pts_2d[tris[:, 2]]
-    cross = (p1[:, 0] - p0[:, 0]) * (p2[:, 1] - p0[:, 1]) - (p1[:, 1] - p0[:, 1]) * (p2[:, 0] - p0[:, 0])
-    flip = cross < 0
-    if np.any(flip):
-        tris = tris.copy()
-        tris[flip] = tris[flip][:, [0, 2, 1]]
+    # Triangle fan from the centroid: the round boundary is kept EXACTLY (no chord cuts),
+    # and the single elevated centre point gives the spherical dome. Concave shapes fall
+    # back to earcut, which also preserves the boundary exactly.
+    centroid = boundary.mean(axis=0)
+    n_b = len(boundary)
+    fan_tris = np.stack(
+        [np.arange(n_b), (np.arange(n_b) + 1) % n_b, np.full(n_b, n_b)], axis=1
+    )
+    fan_centroids = (boundary[fan_tris[:, 0]] + boundary[fan_tris[:, 1]] + centroid) / 3.0
+    fan_ok = cv2.pointPolygonTest(poly_f32, (float(centroid[0]), float(centroid[1])), False) >= 0 and all(
+        cv2.pointPolygonTest(poly_f32, (float(c[0]), float(c[1])), False) >= 0 for c in fan_centroids
+    )
+    if fan_ok:
+        pts_2d = np.vstack([boundary, centroid])
+        tris = fan_tris
+        if _signed_area(boundary) < 0:
+            tris = tris[:, [0, 2, 1]]
+    else:
+        pts_2d = boundary
+        raw = earcut.triangulate_float32(
+            pts_2d.astype(np.float32), np.array([n_b], dtype=np.uint32)
+        )
+        if len(raw) < 3:
+            return None
+        tris = raw.reshape(-1, 3)
+        p0 = pts_2d[tris[:, 0]]
+        p1 = pts_2d[tris[:, 1]]
+        p2 = pts_2d[tris[:, 2]]
+        cross = (p1[:, 0] - p0[:, 0]) * (p2[:, 1] - p0[:, 1]) - (p1[:, 1] - p0[:, 1]) * (p2[:, 0] - p0[:, 0])
+        flip = cross < 0
+        if np.any(flip):
+            tris = tris.copy()
+            tris[flip] = tris[flip][:, [0, 2, 1]]
 
     # Subtle optical base-4 spherical dome + frame wrap curve, seated inside the rim groove.
     dome_mm = 1.15
@@ -654,6 +719,7 @@ def _build_temple_mesh(
     side: float,
     metal: bool,
     textured: bool = False,
+    tex_u_max: float | None = None,
 ) -> tuple[dict, dict]:
     """Build a strictly symmetric ergonomic beveled 3D temple + metallic hinge joint.
 
@@ -705,6 +771,9 @@ def _build_temple_mesh(
 
     pts = np.asarray(spine, dtype=np.float64)
     n_pts = len(pts)
+    # Arc length in mm along the spine: maps the rectified photo texture (u in mm) onto the arm.
+    seg = np.linalg.norm(np.diff(pts, axis=0), axis=1)
+    arc_mm = np.concatenate([[0.0], np.cumsum(seg)])
 
     # 8-vertex chamfered/rounded rectangle cross-section in local (u_x, v_y) plane.
     # Ordered CCW when looking along -Z (towards the back), so outward normals point cleanly out!
@@ -752,6 +821,8 @@ def _build_temple_mesh(
         # Offset slightly outward so the inner face meets the hinge cleanly.
         center = pts[i]
         u_val = u_coords[i]
+        if tex_u_max:
+            u_val = float(min(arc_mm[i] / tex_u_max, 1.0))
         for k in range(m):
             px_l, py_l = profile[k]
             p = center + right * (px_l * hw) + up * (py_l * hh)
@@ -968,6 +1039,7 @@ def generate_eyewear_glb(
     lens_interiors: list[np.ndarray],
     manifest: dict,
     temple_strips: dict[str, Image.Image] | None = None,
+    temple_cuts: dict[str, Image.Image] | None = None,
 ) -> bytes | None:
     """Generate a real PBR 3D .glb eyewear model directly from processed front/side photos."""
     h, w = px.shape[:2]
@@ -991,6 +1063,16 @@ def generate_eyewear_glb(
     # Close 1px pinholes on razor-thin rims without inflating corners into blobs.
     frame_mask = cv2.morphologyEx(frame_mask.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)) > 0
     frame_mask &= ~lens_union
+    # Guarantee closed lens holes: bridge rim-alpha gaps (thin metal on light backgrounds)
+    # with a thin synthetic ring around each lens interior. Only ring pixels touching the real
+    # rim are kept; where the interior sits short of the rim a free ring would read as a
+    # second frame inside the lens.
+    near_rim = cv2.dilate(frame_mask.astype(np.uint8), np.ones((5, 5), np.uint8), iterations=1) > 0
+    for interior in lens_interiors:
+        if interior is None or interior.shape != (h, w):
+            continue
+        dil = cv2.dilate(interior.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)), iterations=1) > 0
+        frame_mask |= dil & ~lens_union & near_rim
     if frame_mask.sum() < 120:
         return None
 
@@ -1050,10 +1132,28 @@ def generate_eyewear_glb(
     frame_mesh_id = writer.add_mesh("front_frame", [(frame_geo, frame_mat)])
     child_nodes.append(writer.add_node("front_frame", mesh=frame_mesh_id))
 
-    # Curved 3D PBR glass lenses.
+    # Curved 3D PBR glass lenses. Boundaries come from the frame's own rim openings so the
+    # glass fills the hole with the exact same smooth contour (no gaps, no chord cuts).
+    frame_groups = _frame_contour_groups(frame_mask, w_mm, h_mm, bridge_xy)
+    hole_loops = [hp for grp in frame_groups for hp in grp["holes"]]
     lenses_meta = manifest.get("lenses") or []
     for idx_l, (interior, lmeta) in enumerate(zip(lens_interiors, lenses_meta)):
-        lens_geo = _build_lens_mesh(interior, w_mm, h_mm, bridge_xy, bend_mm, front_thick)
+        lens_geo = None
+        if hole_loops and interior is not None and interior.shape == (h, w):
+            ys_m, xs_m = np.nonzero(interior)
+            if len(xs_m):
+                cmx = ((xs_m.mean() / max(w - 1, 1)) - 0.5) * w_mm - bx_mm
+                cmy = (0.5 - (ys_m.mean() / max(h - 1, 1))) * h_mm - by_mm
+                best, best_d = None, 12.0
+                for hp in hole_loops:
+                    c = hp.mean(axis=0)
+                    d = float(np.hypot(c[0] - cmx, c[1] - cmy))
+                    if d < best_d:
+                        best, best_d = hp, d
+                if best is not None:
+                    lens_geo = _build_lens_mesh_from_loop(best, w_mm, h_mm, bridge_xy, bend_mm, front_thick)
+        if lens_geo is None:
+            lens_geo = _build_lens_mesh(interior, w_mm, h_mm, bridge_xy, bend_mm, front_thick)
         if lens_geo is None:
             continue
         is_clear = bool(lmeta.get("clear", False))
@@ -1113,14 +1213,43 @@ def generate_eyewear_glb(
     sym_thick = float(np.clip(_avg_side("thickMm", temple_base.get("thickMm", sym_h0 * (0.5 if metal else 0.42))), 0.95, 4.0))
     sym_len = float(temple_base.get("lengthMm") or _avg_side("lengthMm", 145.0))
 
-    # Shared symmetric temple colour (or patterned strip texture if available).
+    # Shared symmetric temple colour (or real photo texture from the side shot if available).
     side_colors = [s["color"] for s in temple_sides.values() if isinstance(s, dict) and s.get("color")]
     temple_hex = side_colors[0] if side_colors else (temple_base.get("color") or manifest.get("frameColor") or "#222222")
     strip_img = None
     if temple_strips:
         strip_img = temple_strips.get("left") or temple_strips.get("right")
 
-    if strip_img is not None:
+    # Prefer the rectified real-temple cut (photo surface incl. logo) over the plain strip.
+    cut_img, cut_u_max = None, None
+    if temple_cuts:
+        cut_side = "left" if "left" in temple_cuts else next(iter(temple_cuts), None)
+        if cut_side:
+            cand = temple_cuts[cut_side]
+            info = (temple_sides.get(cut_side) or {}).get("cut") or {}
+            box = info.get("box") or [0]
+            if cand is not None and box and box[0] > 20:
+                cut_img = cand
+                cut_u_max = float(box[0])
+
+    if cut_img is not None:
+        flat = Image.new("RGB", cut_img.size, temple_hex)
+        flat.paste(cut_img.convert("RGB"), (0, 0), cut_img)
+        strip_tex = writer.add_texture_png(_png_bytes(flat))
+        temple_mat = writer.add_material(
+            {
+                "name": "temple_material",
+                "pbrMetallicRoughness": {
+                    "baseColorTexture": {"index": strip_tex},
+                    # The photo already carries the temple's own highlights, so it stays diffuse.
+                    "baseColorFactor": [0.98, 0.98, 0.98, 1.0],
+                    "metallicFactor": 0.05,
+                    "roughnessFactor": 0.5,
+                },
+                "alphaMode": "OPAQUE",
+            }
+        )
+    elif strip_img is not None:
         strip_tex = writer.add_texture_png(_png_bytes(strip_img.convert("RGB")))
         temple_mat = writer.add_material(
             {
@@ -1161,7 +1290,8 @@ def generate_eyewear_glb(
             sym_thick,
             side=side,
             metal=metal,
-            textured=(strip_img is not None),
+            textured=(strip_img is not None or cut_img is not None),
+            tex_u_max=cut_u_max,
         )
         m_id = writer.add_mesh(node_name, [(arm_geo, temple_mat), (h_geo, hinge_mat)])
         child_nodes.append(

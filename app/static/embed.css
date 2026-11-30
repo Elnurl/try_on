@@ -84,6 +84,16 @@ button, input, label { font: inherit; }
   font: 700 11px/1 inherit; font-family: inherit; transition: background .15s, color .15s;
 }
 .render-toggle button.active { background: #fff; color: var(--ink); }
+.hair-chip {
+  position: absolute; right: 14px; bottom: 14px; z-index: 3;
+  padding: 8px 12px; border: 0; border-radius: 999px; cursor: pointer;
+  background: rgba(17,18,20,.62); color: rgba(255,255,255,.78);
+  font: 700 11px/1 inherit; font-family: inherit; backdrop-filter: blur(8px);
+  transition: background .15s, color .15s;
+}
+.hair-chip[hidden] { display: none; }
+.hair-chip[aria-pressed="true"] { background: #fff; color: var(--ink); }
+.render-toggle:not([hidden]) ~ .hair-chip { bottom: 52px; }
 .fit-panel {
   position: absolute; left: 14px; bottom: 56px; z-index: 4; width: min(300px, calc(100% - 28px));
   padding: 14px; border-radius: 16px; background: #fff; color: var(--ink);
