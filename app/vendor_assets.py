@@ -41,6 +41,8 @@ FILES = [
         "image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite",
         200_000,
     ),
+    (STATIC_VENDOR / "qr" / "jsQR.js", "https://unpkg.com/jsqr@1.4.0/dist/jsQR.js", 50_000),
+    (STATIC_VENDOR / "qr" / "qrcode.js", "https://unpkg.com/qrcode-generator@1.4.4/qrcode.js", 20_000),
 ]
 
 

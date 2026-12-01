@@ -22,7 +22,21 @@ from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 from starlette.concurrency import run_in_threadpool  # noqa: E402
 
+from app.anywear import AnywearError, create_live  # noqa: E402
 from app.auth import caller, require_admin  # noqa: E402
+from app import anywear, ikawn  # noqa: E402
+from app.orders import create_order, get_order, mark_paid, public_order, valid_order_id  # noqa: E402
+from app.garments import (  # noqa: E402
+    IMAGE_FILES,
+    delete_garment,
+    garment_dir,
+    get_garment,
+    list_garments,
+    new_garment_id,
+    parse_size_stock,
+    save_garment,
+    valid_garment_id,
+)
 from app.pipeline import (  # noqa: E402
     DEFAULT_WIDTH_MM,
     MAX_WIDTH_MM,
@@ -201,6 +215,17 @@ def studio():
 @app.get("/admin", include_in_schema=False)
 def admin():
     return page("admin.html")
+
+
+@app.get("/mirror", include_in_schema=False)
+@app.get("/kiosk", include_in_schema=False)
+def mirror():
+    return page("kiosk.html")
+
+
+@app.get("/panel", include_in_schema=False)
+def panel():
+    return page("panel.html")
 
 
 @app.get("/sdk/eynek-vto.js", include_in_schema=False)
@@ -418,6 +443,188 @@ def admin_upload_link(store_id: str, body: TokenRequest, request: Request):
     ttl = max(300, min(body.ttl, 30 * 24 * 3600))
     token = issue_upload_token(store_id, body.seller.strip()[:80], ttl)
     return {"token": token, "expiresIn": ttl, "studioUrl": f"{base_url(request)}/studio?token={token}"}
+
+
+def public_garment(m: dict, base: str) -> dict:
+    root = f"{base}/garment-assets/{m['store']}/{m['id']}"
+    v = m.get("updatedAt", 0)
+    return {
+        "id": m["id"],
+        "name": m.get("name", m["id"]),
+        "category": m.get("category", ""),
+        "price": m.get("price"),
+        "currency": m.get("currency", "AZN"),
+        "sizes": m.get("sizes", []),
+        "image": f"{root}/image.jpg?v={v}",
+        "thumb": f"{root}/thumb.jpg?v={v}",
+    }
+
+
+@app.get("/garment-assets/{store}/{garment_id}/{filename}", include_in_schema=False)
+def garment_file(store: str, garment_id: str, filename: str):
+    if not (valid_store_id(store) and valid_garment_id(garment_id) and filename in IMAGE_FILES):
+        raise HTTPException(status_code=404)
+    path = garment_dir(store, garment_id) / filename
+    if not path.exists():
+        raise HTTPException(status_code=404)
+    return FileResponse(path, headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+
+@app.get("/v1/stores/{store}/garments")
+def public_garments(store: str, request: Request):
+    info = get_store(store) if valid_store_id(store) else None
+    if not info:
+        raise HTTPException(status_code=404, detail="Mağaza tapılmadı.")
+    base = base_url(request)
+    return {"store": store, "name": info["name"], "garments": [public_garment(m, base) for m in list_garments(store)]}
+
+
+@app.get("/v1/garments")
+def my_garments(who: Caller, request: Request):
+    base = base_url(request)
+    return {"store": who["store"], "garments": [public_garment(m, base) for m in list_garments(who["store"])]}
+
+
+@app.post("/v1/garments")
+async def upsert_garment(
+    who: Caller,
+    request: Request,
+    name: Annotated[str, Form()],
+    id: Annotated[str, Form()] = "",
+    category: Annotated[str, Form()] = "",
+    price: Annotated[float | None, Form()] = None,
+    currency: Annotated[str, Form()] = "AZN",
+    sizes: Annotated[str, Form()] = "",
+    image: Annotated[UploadFile | None, File()] = None,
+):
+    if who["seller"] is not None:
+        raise HTTPException(status_code=403, detail="Geyimləri yalnız mağaza API açarı ilə idarə etmək olar.")
+    name = name.strip()[:120]
+    if not name:
+        raise HTTPException(status_code=400, detail="Ad mütləqdir.")
+    garment_id = id.strip().lower() or new_garment_id(name)
+    if not valid_garment_id(garment_id):
+        raise HTTPException(status_code=400, detail="ID yalnız kiçik hərf, rəqəm, '-' və '_' ola bilər.")
+    if price is not None and price < 0:
+        raise HTTPException(status_code=400, detail="Qiymət mənfi ola bilməz.")
+    meta = {
+        "name": name,
+        "category": category.strip()[:40],
+        "price": round(price, 2) if price is not None else None,
+        "currency": (currency.strip().upper() or "AZN")[:3],
+        "sizes": parse_size_stock(sizes),
+    }
+    data = await _read_upload(image, "Şəkil")
+    try:
+        manifest = await run_in_threadpool(save_garment, who["store"], garment_id, meta, data)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return public_garment(manifest, base_url(request))
+
+
+@app.delete("/v1/garments/{garment_id}")
+def remove_garment(garment_id: str, who: Caller):
+    if who["seller"] is not None:
+        raise HTTPException(status_code=403, detail="Geyimləri yalnız mağaza API açarı ilə idarə etmək olar.")
+    if not (valid_garment_id(garment_id) and delete_garment(who["store"], garment_id)):
+        raise HTTPException(status_code=404, detail="Geyim tapılmadı.")
+    return {"ok": True}
+
+
+class LiveRequest(BaseModel):
+    garment: str
+
+
+@app.post("/v1/mirror/live")
+@app.post("/v1/kiosk/live")
+async def kiosk_live(body: LiveRequest, who: Caller):
+    m = get_garment(who["store"], body.garment) if valid_garment_id(body.garment) else None
+    if not m:
+        raise HTTPException(status_code=404, detail="Geyim tapılmadı.")
+    reference = (garment_dir(who["store"], body.garment) / "image.jpg").read_bytes()
+    try:
+        return await run_in_threadpool(create_live, reference)
+    except AnywearError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
+
+def mirror_provider() -> str:
+    wanted = os.environ.get("MIRROR_PROVIDER", "").strip().lower()
+    available = [p for p, mod in (("ikawn", ikawn), ("anywear", anywear)) if mod.api_key()]
+    if wanted in available:
+        return wanted
+    return available[0] if available else ""
+
+
+@app.get("/v1/mirror/config")
+def mirror_config(who: Caller):
+    return {"provider": mirror_provider()}
+
+
+class IkawnSessionRequest(BaseModel):
+    capability: str = "tryon"
+    queue: bool = True
+
+
+@app.post("/v1/mirror/ikawn/session")
+async def mirror_ikawn_session(body: IkawnSessionRequest, request: Request, who: Caller):
+    if body.capability != "tryon":
+        raise HTTPException(status_code=400, detail="Yalnız tryon dəstəklənir.")
+    key = request.headers.get("Idempotency-Key", "")
+    try:
+        status, data = await run_in_threadpool(ikawn.create_session, key, body.queue)
+    except ikawn.IkawnError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    return JSONResponse(data, status_code=status, headers={"Cache-Control": "no-store"})
+
+
+class OrderRequest(BaseModel):
+    garment: str
+    size: str | None = None
+
+
+@app.post("/v1/orders")
+async def create_store_order(body: OrderRequest, request: Request, who: Caller):
+    m = get_garment(who["store"], body.garment) if valid_garment_id(body.garment) else None
+    if not m:
+        raise HTTPException(status_code=404, detail="Geyim tapılmadı.")
+    sizes = m.get("sizes") or []
+    if sizes:
+        if not body.size:
+            raise HTTPException(status_code=422, detail="Ölçü seçin.")
+        match = next((s for s in sizes if s.get("label") == body.size), None)
+        if not match:
+            raise HTTPException(status_code=422, detail="Bu ölçü yoxdur.")
+        if match.get("stock") == 0:
+            raise HTTPException(status_code=422, detail="Bu ölçü bitib.")
+    public = base_url(request)
+    garment = public_garment(m, public)
+    order = create_order(who["store"], garment, body.size, public)
+    return public_order(order)
+
+
+@app.get("/v1/orders/{order_id}")
+def read_order(order_id: str):
+    order = get_order(order_id) if valid_order_id(order_id) else None
+    if not order:
+        raise HTTPException(status_code=404, detail="Sifariş tapılmadı.")
+    return public_order(order)
+
+
+@app.post("/v1/orders/{order_id}/pay")
+def pay_order(order_id: str):
+    """Demo payment confirmation until a real QR provider is connected."""
+    order = mark_paid(order_id) if valid_order_id(order_id) else None
+    if not order:
+        raise HTTPException(status_code=404, detail="Sifariş tapılmadı.")
+    return public_order(order)
+
+
+@app.get("/pay/{order_id}")
+def pay_page(order_id: str):
+    if not (valid_order_id(order_id) and get_order(order_id)):
+        raise HTTPException(status_code=404, detail="Sifariş tapılmadı.")
+    return FileResponse(STATIC / "pay.html", media_type="text/html", headers={"Cache-Control": "no-cache"})
 
 
 threading.Thread(target=_bootstrap, name="bootstrap", daemon=True).start()

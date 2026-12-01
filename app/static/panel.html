@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="az">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mağaza paneli — virtual vitrin</title>
+  <link rel="icon" href="/static/favicon.svg" />
+  <link rel="stylesheet" href="/static/app.css" />
+  <script src="/static/vendor/qr/qrcode.js"></script>
+  <style>
+    .list .item img { aspect-ratio: 3 / 4; object-fit: cover; }
+    .item .sizes { font-size: 13px; color: var(--muted); }
+    .drop.portrait { aspect-ratio: 3 / 4; max-width: 240px; }
+    select { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; background: #fff; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="top">
+      <div class="brand">VİTRİN <small id="storeLabel">Mağaza paneli</small></div>
+      <div style="display:flex;gap:8px">
+        <a class="btn ghost small" id="kioskLink" href="/mirror" target="_blank" hidden>Güzgünü aç</a>
+        <button class="btn ghost small" id="logout" hidden>Çıxış</button>
+      </div>
+    </div>
+
+    <section class="card" id="loginCard" hidden>
+      <h2>Mağazaya giriş</h2>
+      <form id="loginForm" class="row">
+        <label class="field">API açarı<input type="password" id="key" required /></label>
+        <div style="align-self:end"><button class="btn" type="submit">Daxil ol</button></div>
+      </form>
+      <p class="error" id="loginError"></p>
+    </section>
+
+    <div id="app" hidden>
+      <section class="card">
+        <h2 id="formTitle">Yeni geyim</h2>
+        <form id="form">
+          <input type="hidden" id="gid" />
+          <div class="grid2">
+            <label class="drop portrait" id="drop">
+              <span><b>Geyim şəkli</b>Ağ fonda, öndən, tam görünən</span>
+              <input type="file" id="image" accept="image/jpeg,image/png,image/webp" />
+            </label>
+            <div style="display:grid;gap:12px;align-content:start">
+              <label class="field">Ad<input type="text" id="name" required placeholder="Qara oversize hudi" /></label>
+              <label class="field">Kateqoriya<input type="text" id="category" list="cats" placeholder="Üst geyim" /></label>
+              <datalist id="cats">
+                <option value="Üst geyim"></option><option value="Köynək"></option><option value="Hudi və sviter"></option>
+                <option value="Gödəkcə"></option><option value="Don"></option><option value="Şalvar"></option><option value="Alt geyimi"></option>
+              </datalist>
+              <div class="row">
+                <label class="field">Qiymət<input type="number" id="price" min="0" step="0.01" placeholder="59.90" /></label>
+                <label class="field">Valyuta<select id="currency"><option>AZN</option><option>USD</option><option>EUR</option></select></label>
+              </div>
+              <label class="field">Ölçülər və stok<input type="text" id="sizes" placeholder="S:3, M:5, L:2, XL:0" /></label>
+              <p class="muted" style="margin:0">Stok 0 olan ölçü güzgüdə seçilmir. Rəqəmsiz yazsanız (S, M, L) stok izlənmir.</p>
+              <div style="display:flex;gap:8px">
+                <button class="btn" type="submit" id="save">Yadda saxla</button>
+                <button class="btn ghost" type="button" id="cancel" hidden>Ləğv et</button>
+              </div>
+              <p class="error" id="formError"></p>
+            </div>
+          </div>
+        </form>
+      </section>
+
+      <section class="card">
+        <h2>Vitrin <span class="muted" id="count"></span></h2>
+        <div class="list" id="list"></div>
+      </section>
+    </div>
+  </div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const KEY = "panel.key";
+let key = localStorage.getItem(KEY) || "";
+let store = "";
+let garments = [];
+
+async function api(path, options = {}) {
+  const res = await fetch(path, { ...options, headers: { ...(options.headers || {}), "X-API-Key": key } });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.detail || `Xəta ${res.status}`), { status: res.status });
+  return data;
+}
+
+function sizesText(sizes) {
+  return (sizes || []).map((s) => (s.stock == null ? s.label : `${s.label}:${s.stock}`)).join(", ");
+}
+
+function resetForm() {
+  $("form").reset();
+  $("gid").value = "";
+  $("drop").classList.remove("filled");
+  $("drop").style.backgroundImage = "";
+  $("formTitle").textContent = "Yeni geyim";
+  $("cancel").hidden = true;
+  $("formError").textContent = "";
+}
+
+function edit(g) {
+  resetForm();
+  $("gid").value = g.id;
+  $("name").value = g.name;
+  $("category").value = g.category;
+  $("price").value = g.price ?? "";
+  $("currency").value = g.currency;
+  $("sizes").value = sizesText(g.sizes);
+  $("drop").classList.add("filled");
+  $("drop").style.backgroundImage = `url("${g.thumb}")`;
+  $("formTitle").textContent = "Geyimi redaktə et";
+  $("cancel").hidden = false;
+  scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function render() {
+  $("count").textContent = `(${garments.length})`;
+  $("list").replaceChildren(...garments.map((g) => {
+    const item = document.createElement("div");
+    item.className = "item";
+    item.innerHTML = `<img alt="" /><b></b><span class="muted"></span><span class="sizes"></span>
+      <div class="actions"><button class="btn small ghost">Redaktə</button><button class="btn small">QR etiket çap et</button><button class="btn small danger">Sil</button></div>`;
+    item.querySelector("img").src = g.thumb;
+    item.querySelector("b").textContent = g.name;
+    item.querySelector(".muted").textContent = [g.category, g.price != null ? `${g.price} ${g.currency}` : ""].filter(Boolean).join(" · ");
+    item.querySelector(".sizes").textContent = sizesText(g.sizes) || "Ölçü yoxdur";
+    const [editBtn, qrBtn, delBtn] = item.querySelectorAll("button");
+    editBtn.onclick = () => edit(g);
+    qrBtn.onclick = () => printLabel(g);
+    delBtn.onclick = async () => {
+      if (!confirm(`"${g.name}" silinsin?`)) return;
+      await api(`/v1/garments/${g.id}`, { method: "DELETE" });
+      load();
+    };
+    return item;
+  }));
+}
+
+function printLabel(g) {
+  const qr = qrcode(0, "M");
+  qr.addData(`EYNEK:G:${store}:${g.id}`);
+  qr.make();
+  const win = window.open("", "_blank", "width=420,height=600");
+  if (!win) { alert("Brauzer yeni pəncərəni blokladı — icazə verin."); return; }
+  const doc = win.document;
+  doc.title = `QR — ${g.name}`;
+  const style = doc.createElement("style");
+  style.textContent = `
+    @page { size: 70mm 100mm; margin: 0; }
+    body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; }
+    .label { width: 70mm; height: 100mm; box-sizing: border-box; padding: 6mm; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 3mm; text-align: center; }
+    .label svg { width: 52mm; height: 52mm; }
+    .name { font-weight: 700; font-size: 13pt; line-height: 1.2; }
+    .meta { font-size: 11pt; }
+    .hint { font-size: 9pt; color: #555; }`;
+  doc.head.append(style);
+  const label = doc.createElement("div");
+  label.className = "label";
+  label.innerHTML = qr.createSvgTag({ cellSize: 6, margin: 2, scalable: true });
+  const name = doc.createElement("div");
+  name.className = "name";
+  name.textContent = g.name;
+  const meta = doc.createElement("div");
+  meta.className = "meta";
+  meta.textContent = [g.price != null ? `${g.price} ${g.currency}` : "", sizesText(g.sizes).replace(/:\d+/g, "")].filter(Boolean).join(" · ");
+  const hint = doc.createElement("div");
+  hint.className = "hint";
+  hint.textContent = "QR-ı güzgüyə göstər — paltarı üstündə gör";
+  label.append(name, meta, hint);
+  doc.body.append(label);
+  win.focus();
+  win.print();
+}
+
+async function load() {
+  garments = (await api("/v1/garments")).garments;
+  render();
+}
+
+async function enter() {
+  const me = await api("/v1/me");
+  if (me.seller !== null) throw new Error("Mağaza API açarı lazımdır.");
+  store = me.store;
+  $("storeLabel").textContent = me.name || store;
+  $("kioskLink").href = `/mirror?store=${encodeURIComponent(store)}`;
+  $("kioskLink").hidden = $("logout").hidden = false;
+  $("loginCard").hidden = true;
+  $("app").hidden = false;
+  await load();
+}
+
+$("loginForm").onsubmit = async (e) => {
+  e.preventDefault();
+  key = $("key").value.trim();
+  try {
+    await enter();
+    localStorage.setItem(KEY, key);
+  } catch (err) {
+    $("loginError").textContent = err.message;
+  }
+};
+
+$("logout").onclick = () => { localStorage.removeItem(KEY); location.reload(); };
+$("cancel").onclick = resetForm;
+
+$("image").onchange = () => {
+  const file = $("image").files[0];
+  if (!file) return;
+  $("drop").classList.add("filled");
+  $("drop").style.backgroundImage = `url("${URL.createObjectURL(file)}")`;
+};
+
+$("form").onsubmit = async (e) => {
+  e.preventDefault();
+  $("formError").textContent = "";
+  const fd = new FormData();
+  for (const id of ["name", "category", "price", "currency", "sizes"]) {
+    if ($(id).value !== "") fd.append(id, $(id).value);
+  }
+  if ($("gid").value) fd.append("id", $("gid").value);
+  if ($("image").files[0]) fd.append("image", $("image").files[0]);
+  $("save").disabled = true;
+  try {
+    await api("/v1/garments", { method: "POST", body: fd });
+    resetForm();
+    await load();
+  } catch (err) {
+    $("formError").textContent = err.message;
+  } finally {
+    $("save").disabled = false;
+  }
+};
+
+(async () => {
+  if (!key) { $("loginCard").hidden = false; return; }
+  try { await enter(); } catch { localStorage.removeItem(KEY); $("loginCard").hidden = false; }
+})();
+</script>
+</body>
+</html>

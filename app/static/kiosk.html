@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="az">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>Virtual güzgü</title>
+  <link rel="icon" href="/static/favicon.svg" />
+  <link rel="stylesheet" href="/static/kiosk.css" />
+  <script src="https://download.agora.io/sdk/release/AgoraRTC_N.js" defer></script>
+  <script src="/static/vendor/qr/jsQR.js" defer></script>
+  <script src="/static/vendor/qr/qrcode.js" defer></script>
+  <script src="/static/kiosk.js" defer></script>
+</head>
+<body>
+  <main class="stage" id="stage">
+    <video id="cam" autoplay muted playsinline></video>
+    <div id="render" class="render"></div>
+
+    <header class="topbar">
+      <span class="brand" id="brand" aria-hidden="true"></span>
+      <div class="controls" id="controls" hidden>
+        <button type="button" class="ctl" id="shotBtn">Şəkil çək</button>
+        <button type="button" class="ctl" id="pauseBtn">Pauza</button>
+        <button type="button" class="ctl end" id="endBtn">Bitir</button>
+        <span class="timer" id="timer" hidden></span>
+      </div>
+    </header>
+
+    <aside class="rail">
+      <div class="rail-head">Paltar seç</div>
+      <nav class="chips" id="categories" aria-label="Kateqoriyalar"></nav>
+      <div class="rail-list" id="grid"></div>
+      <p class="empty" id="empty" hidden>Vitrin boşdur</p>
+      <p class="rail-hint">Rəfdən QR etiketi kameraya göstər</p>
+    </aside>
+
+    <div class="idle" id="idle">
+      <h1>Paltarı seç —<br />üzərində gör</h1>
+      <p>Ekranın qarşısında dur, soldakı vitrindən istədiyin geyimə toxun.</p>
+    </div>
+
+    <div class="loading" id="loading" hidden><span class="spinner"></span><b id="loadingText">Hazırlanır…</b></div>
+
+    <section class="card-sheet" id="detail" hidden>
+      <button class="close" id="detailClose" type="button" aria-label="Bağla">×</button>
+      <div class="sheet-row">
+        <img id="detailImg" alt="" />
+        <div>
+          <h2 id="detailName"></h2>
+          <div class="price" id="detailPrice"></div>
+        </div>
+      </div>
+      <div class="sizes-head">
+        <span class="sizes-label">Ölçü</span>
+        <button class="fit-btn" id="fitBtn" type="button">Ölçümü tap</button>
+      </div>
+      <div class="sizes" id="sizes"></div>
+      <p class="fit-note" id="fitNote" hidden></p>
+      <button class="buy" id="buy" type="button" disabled>Ölçü seçin</button>
+      <button class="qr-link" id="showQr" type="button">QR etiketi göstər</button>
+    </section>
+
+    <div class="overlay" id="qrSheet" hidden>
+      <div class="sheet qr-sheet">
+        <h2 id="qrTitle">QR etiket</h2>
+        <canvas id="qrCanvas" width="280" height="280"></canvas>
+        <p class="muted">Bu QR-ı çap edib paltara yapışdır. Sınaq üçün telefon ekranını kameraya göstər.</p>
+        <button class="buy ghost" id="qrClose" type="button">Bağla</button>
+      </div>
+    </div>
+    <button class="reopen" id="reopen" type="button" hidden>Ölçü və qiymət</button>
+
+    <div class="shot" id="shot" hidden><img id="shotImg" alt="" /></div>
+    <div class="toast" id="toast" hidden></div>
+  </main>
+
+  <div class="overlay" id="login" hidden>
+    <form class="sheet" id="loginForm">
+      <h2>Mağazaya giriş</h2>
+      <p class="muted">Bu ekran bir dəfə mağaza hesabına bağlanır.</p>
+      <label>Mağaza ID<input id="loginStore" autocomplete="off" required /></label>
+      <label>API açarı<input id="loginKey" type="password" autocomplete="off" required /></label>
+      <p class="error" id="loginError"></p>
+      <button class="buy" type="submit">Daxil ol</button>
+    </form>
+  </div>
+
+  <div class="overlay" id="fit" hidden>
+    <div class="sheet">
+      <h2>Ölçünüzü tapaq</h2>
+      <p class="muted">Boyunuzu və çəkinizi seçin — sizə uyğun ölçünü göstərək.</p>
+      <div class="stepper">
+        <span>Boy</span>
+        <button type="button" data-step="height" data-by="-1" aria-label="Boyu azalt">−</button>
+        <b><span id="fitHeight">175</span> sm</b>
+        <button type="button" data-step="height" data-by="1" aria-label="Boyu artır">+</button>
+      </div>
+      <div class="stepper">
+        <span>Çəki</span>
+        <button type="button" data-step="weight" data-by="-1" aria-label="Çəkini azalt">−</button>
+        <b><span id="fitWeight">70</span> kq</b>
+        <button type="button" data-step="weight" data-by="1" aria-label="Çəkini artır">+</button>
+      </div>
+      <button class="buy" id="fitApply" type="button">Ölçünü göstər</button>
+      <button class="buy ghost" id="fitClose" type="button">Bağla</button>
+    </div>
+  </div>
+
+  <div class="overlay" id="checkout" hidden>
+    <div class="sheet pay-sheet">
+      <h2 id="checkoutTitle">Ödəniş</h2>
+      <div class="order" id="orderSummary"></div>
+      <canvas id="payQr" width="280" height="280"></canvas>
+      <p class="muted" id="payHint">Telefonunuzla QR-ı oxudun — ödəniş səhifəsi açılacaq.</p>
+      <p class="pay-status" id="payStatus" hidden></p>
+      <button class="buy ghost" id="checkoutClose" type="button">Bağla</button>
+    </div>
+  </div>
+</body>
+</html>

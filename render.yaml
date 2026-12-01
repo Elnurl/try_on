@@ -7,13 +7,21 @@ services:
     healthCheckPath: /api/health
     envVars:
       - key: ADMIN_PASSWORD
-        sync: false # protects /admin and /v1/admin/*
+        sync: false
       - key: VTO_SECRET
-        sync: false # signs seller upload tokens; any long random string
+        generateValue: true
       - key: PUBLIC_URL
-        sync: false # e.g. https://tryon-wa.onrender.com (absolute asset URLs)
+        sync: false # e.g. https://tryon-wa.onrender.com
       - key: VTO_EYNEK_STORE_KEY
-        sync: false # same secret as marketplace VTO_API_KEY (ek_eynek-store_…)
+        sync: false
+      - key: IKAWN_API_KEY
+        sync: false
+      - key: MIRROR_PROVIDER
+        value: ikawn
+      - key: ANYWEAR_API_KEY
+        sync: false
+      - key: ANYWEAR_RESOLUTION
+        value: 720p
     disk:
       name: tryon-data
       mountPath: /srv/app/data

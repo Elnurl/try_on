@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="az">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+  <title>Ödəniş</title>
+  <link rel="icon" href="/static/favicon.svg" />
+  <style>
+    :root { --ink: #1d1a16; --muted: #6f675d; --panel: #f7f4ef; --line: #e6e0d6; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; font: 16px/1.45 "Segoe UI", system-ui, sans-serif; background: var(--panel); color: var(--ink);
+      display: grid; place-items: center; padding: 24px; }
+    .card { width: min(420px, 100%); background: #fff; border-radius: 20px; padding: 24px; display: grid; gap: 14px;
+      box-shadow: 0 12px 40px rgba(0,0,0,.08); }
+    .row { display: grid; grid-template-columns: 84px 1fr; gap: 14px; align-items: center; }
+    img { width: 84px; aspect-ratio: 1; object-fit: cover; border-radius: 12px; background: #eee; }
+    h1 { margin: 0; font-size: 22px; }
+    .price { font-size: 28px; font-weight: 800; }
+    .muted { color: var(--muted); margin: 0; }
+    .ok { color: #1b7a3d; font-weight: 700; font-size: 18px; }
+    button { min-height: 54px; border: 0; border-radius: 14px; background: var(--ink); color: #fff; font: inherit; font-weight: 700; }
+    button:disabled { opacity: .5; }
+    .ghost { background: #fff; color: var(--ink); border: 1px solid var(--line); }
+  </style>
+</head>
+<body>
+  <div class="card" id="card">
+    <p class="muted">Yüklənir…</p>
+  </div>
+<script>
+const orderId = location.pathname.split("/").pop();
+const money = (o) => o.price == null ? "" : `${Number(o.price).toFixed(2).replace(/\.00$/, "")} ${o.currency === "AZN" ? "₼" : o.currency}`;
+
+async function load() {
+  const res = await fetch(`/v1/orders/${orderId}`);
+  const o = await res.json();
+  if (!res.ok) throw new Error(o.detail || "Sifariş tapılmadı");
+  return o;
+}
+
+function render(o) {
+  const card = document.getElementById("card");
+  card.innerHTML = "";
+  const row = document.createElement("div");
+  row.className = "row";
+  const img = document.createElement("img");
+  img.src = o.thumb || "";
+  img.alt = "";
+  const info = document.createElement("div");
+  const h1 = document.createElement("h1");
+  h1.textContent = o.name;
+  const size = document.createElement("p");
+  size.className = "muted";
+  size.textContent = o.size ? `Ölçü: ${o.size}` : "";
+  info.append(h1, size);
+  row.append(img, info);
+  const price = document.createElement("div");
+  price.className = "price";
+  price.textContent = money(o) || "Qiymət yoxdur";
+  card.append(row, price);
+  if (o.status === "paid") {
+    const ok = document.createElement("p");
+    ok.className = "ok";
+    ok.textContent = "Ödəniş alındı. Kassaya yaxınlaşın.";
+    card.append(ok);
+    return;
+  }
+  const note = document.createElement("p");
+  note.className = "muted";
+  note.textContent = "Apple Pay / Google Pay tezliklə qoşulacaq. İndi demo ödənişlə sına.";
+  const pay = document.createElement("button");
+  pay.textContent = `Ödə · ${money(o) || ""}`.trim();
+  pay.onclick = async () => {
+    pay.disabled = true;
+    const res = await fetch(`/v1/orders/${orderId}/pay`, { method: "POST" });
+    const data = await res.json();
+    if (!res.ok) { pay.disabled = false; alert(data.detail || "Xəta"); return; }
+    render(data);
+  };
+  card.append(note, pay);
+}
+
+load().then(render).catch((err) => {
+  document.getElementById("card").innerHTML = `<p class="muted">${err.message}</p>`;
+});
+</script>
+</body>
+</html>
