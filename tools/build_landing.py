@@ -76,5 +76,16 @@ subprocess.run([str(ROOT / "tools" / "patch_developer.py")], check=False)
 
 text = OUT.read_text(encoding="utf-8")
 text = text.replace("Bir sınama maksimum 45 saniyə", "Bir sınama maksimum 30 saniyə (mağaza üzrə artırıla bilər)")
+text = text.replace(
+    "Əvvəl 2–3 mağaza ilə başlayırıq. Siz də qoşulun.",
+    "Mağazanızda 14 gün risksiz sınayın.",
+)
+cta_sub = (
+    '<p class="mx-auto mt-4 max-w-xl text-base leading-relaxed text-surface-dark-muted sm:text-lg">'
+    "Abunə öhdəliyi olmadan virtual güzgünü yoxlayın — qərarı öz müştəri axınınızda verin.</p>"
+)
+needle = 'Mağazanızda 14 gün risksiz sınayın.</h2><div class="mt-8 flex flex-wrap items-center justify-center gap-3.5">'
+if needle in text and cta_sub not in text:
+    text = text.replace(needle, f'Mağazanızda 14 gün risksiz sınayın.</h2>{cta_sub}<div class="mt-8 flex flex-wrap items-center justify-center gap-3.5">')
 OUT.write_text(text, encoding="utf-8")
 print("wrote", OUT, "bytes", OUT.stat().st_size)
