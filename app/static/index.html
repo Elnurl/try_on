@@ -15,12 +15,15 @@
       href="https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700&family=Playfair+Display:wght@600;700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/static/home.css?v=4" />
+    <link rel="stylesheet" href="/static/home.css?v=5" />
   </head>
   <body>
     <header class="site-nav" id="nav">
       <a class="logo" href="/">VİTRİN</a>
-      <nav class="nav-links" aria-label="Əsas menyu">
+      <button class="nav-toggle" id="navToggle" type="button" aria-expanded="false" aria-controls="navLinks" aria-label="Menyu">
+        <span></span><span></span>
+      </button>
+      <nav class="nav-links" id="navLinks" aria-label="Əsas menyu">
         <a href="#necə">Necə işləyir</a>
         <a href="#niyə">Niyə</a>
         <a href="#tarif">Tarif</a>
@@ -220,9 +223,21 @@ GET  /v1/stores/{store}/products/{sku}        açıq: VTO manifesti (404 = VTO y
         `<script src="${location.origin}/sdk/eynek-vto.js" data-store="MAĞAZA_ID" async><\/script>`;
 
       const nav = document.getElementById("nav");
+      const toggle = document.getElementById("navToggle");
+      const links = document.getElementById("navLinks");
       const onScroll = () => nav.classList.toggle("scrolled", window.scrollY > 8);
       onScroll();
       window.addEventListener("scroll", onScroll, { passive: true });
+      const closeNav = () => {
+        nav.classList.remove("open");
+        toggle.setAttribute("aria-expanded", "false");
+      };
+      toggle.addEventListener("click", () => {
+        const open = nav.classList.toggle("open");
+        toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      });
+      links.querySelectorAll("a").forEach((a) => a.addEventListener("click", closeNav));
+      window.addEventListener("resize", () => { if (window.innerWidth > 860) closeNav(); });
 
       const io = new IntersectionObserver(
         (entries) => entries.forEach((e) => e.isIntersecting && e.target.classList.add("in")),

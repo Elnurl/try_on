@@ -28,23 +28,59 @@ img { max-width: 100%; display: block; }
   position: sticky; top: 0; z-index: 20;
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
   padding: 14px 6vw;
-  background: rgba(248, 250, 255, 0.88);
+  background: rgba(248, 250, 255, 0.94);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid transparent;
 }
-.site-nav.scrolled { border-bottom-color: var(--line); }
+.site-nav.scrolled,
+.site-nav.open { border-bottom-color: var(--line); }
 .logo {
   font-family: var(--logo);
   font-weight: 700;
   font-size: 1.35rem;
   letter-spacing: 0.02em;
+  position: relative;
+  z-index: 2;
 }
-.nav-links { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; justify-content: flex-end; }
+.nav-toggle {
+  display: none;
+  width: 44px; height: 44px;
+  border: 0; background: transparent; padding: 0;
+  position: relative; z-index: 2; cursor: pointer;
+}
+.nav-toggle span {
+  display: block; width: 20px; height: 1.5px; margin: 6px auto;
+  background: var(--ink); transition: transform 0.2s ease, opacity 0.2s ease;
+}
+.site-nav.open .nav-toggle span:first-child { transform: translateY(3.75px) rotate(45deg); }
+.site-nav.open .nav-toggle span:last-child { transform: translateY(-3.75px) rotate(-45deg); }
+.nav-links { display: flex; align-items: center; gap: 18px; justify-content: flex-end; }
 .nav-links a { font-size: 0.92rem; font-weight: 500; color: var(--muted); }
 .nav-links a:hover { color: var(--ink); }
 .nav-cta {
   display: inline-flex; align-items: center; min-height: 40px; padding: 0 16px;
   border-radius: 999px; background: var(--ink); color: #fff !important; font-weight: 600;
+}
+@media (max-width: 860px) {
+  .nav-toggle { display: grid; place-content: center; }
+  .nav-links {
+    position: absolute; left: 0; right: 0; top: 100%;
+    display: none; flex-direction: column; align-items: stretch;
+    gap: 0; padding: 8px 6vw 18px;
+    background: rgba(248, 250, 255, 0.98);
+    border-bottom: 1px solid var(--line);
+  }
+  .site-nav.open .nav-links { display: flex; }
+  .nav-links a {
+    padding: 14px 0;
+    border-bottom: 1px solid var(--line);
+    font-size: 1rem;
+  }
+  .nav-links .nav-cta {
+    margin-top: 12px;
+    justify-content: center;
+    border-bottom: 0;
+  }
 }
 
 .hero {
