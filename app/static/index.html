@@ -15,7 +15,7 @@
       href="https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700&family=Playfair+Display:wght@600;700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/static/home.css?v=6" />
+    <link rel="stylesheet" href="/static/home.css?v=7" />
   </head>
   <body>
     <header class="site-nav" id="nav">
@@ -28,8 +28,8 @@
         <a href="#niyə">Niyə</a>
         <a href="#tarif">Tarif</a>
         <a href="#developer">Developer</a>
-        <a href="/panel">Panel</a>
-        <a class="nav-cta" href="/mirror?store=geyim">Güzgünü aç</a>
+        <a href="#giris">Mağazama gir</a>
+        <a class="nav-cta" href="/panel">Panel</a>
       </nav>
     </header>
 
@@ -42,12 +42,12 @@
             Virtual try-on platforması: paltar vitrini, canlı və ya şəkil sınağı, ölçü seçimi və QR sifariş.
           </p>
           <div class="hero-actions">
-            <a class="btn lime" href="/mirror?store=geyim">Canlı güzgü</a>
-            <a class="btn ghost" href="/panel">Mağaza paneli</a>
+            <a class="btn lime" href="/panel">Mağazama gir</a>
+            <a class="btn ghost" href="#giris">Mağaza necə açılır?</a>
           </div>
         </div>
         <figure class="hero-media">
-          <img src="/static/marketing/vto-phone.png" width="720" height="560" alt="Telefonda virtual paltar sınağı" />
+          <img src="/static/marketing/vto-phone.png" width="900" height="700" alt="Telefonda virtual paltar sınağı" />
         </figure>
       </div>
     </section>
@@ -103,29 +103,52 @@
     </section>
 
     <section class="section" id="tarif">
-      <div class="offer-wrap reveal">
-        <figure class="offer-art">
-          <img src="/static/marketing/vto-line.png" width="480" height="360" alt="Telefonda virtual sınaq" />
-        </figure>
-        <div class="offer">
-          <div>
-            <h2>14 gün risksiz sınaq</h2>
-            <p>
-              İlk 14 gün abunə 0, hər sınama 0.70 AZN (xərc səviyyəsində). Sonra Standart paket:
-              199 AZN/ay + 1.20 AZN/sınama. Giriş variantı: 99 + 1.00.
-            </p>
-          </div>
-          <ul class="offer-list">
-            <li>Sınaq müddəti <span>14 gün</span></li>
-            <li>Sınama limiti <span>45 san</span></li>
-            <li>Sonra əsas tarif <span>199 + 1.20</span></li>
-            <li>Satış komissiyası <span>0%</span></li>
-          </ul>
+      <div class="offer reveal">
+        <div>
+          <h2>14 gün risksiz sınaq</h2>
+          <p>
+            İlk 14 gün abunə 0, hər sınama 0.70 AZN (xərc səviyyəsində). Sonra Standart paket:
+            199 AZN/ay + 1.20 AZN/sınama. Giriş variantı: 99 + 1.00.
+          </p>
         </div>
+        <ul class="offer-list">
+          <li>Sınaq müddəti <span>14 gün</span></li>
+          <li>Sınama limiti <span>45 san</span></li>
+          <li>Sonra əsas tarif <span>199 + 1.20</span></li>
+          <li>Satış komissiyası <span>0%</span></li>
+        </ul>
       </div>
     </section>
 
-    <section class="section alt">
+    <section class="section alt" id="giris">
+      <div class="section-head reveal">
+        <h2>Mağazanı necə açır və necə girirsən?</h2>
+        <p>İki addım: əvvəl mağaza yaradılır, sonra satıcı öz paneline daxil olur.</p>
+      </div>
+      <div class="access reveal">
+        <article>
+          <span class="access-kicker">1 · Admin</span>
+          <h3>Mağaza burada yaranır</h3>
+          <p>
+            Platforma sahibi <a href="/admin"><strong>/admin</strong></a> səhifəsində mağaza ID və ad yazır.
+            Yaradılanda bir dəfə <strong>API açarı</strong> çıxır — onu mağaza sahibinə verirsən.
+          </p>
+          <a class="btn ghost" href="/admin">Adminə keç</a>
+        </article>
+        <article>
+          <span class="access-kicker">2 · Satıcı</span>
+          <h3>Öz mağazasına belə gedir</h3>
+          <p>
+            Satıcı <a href="/panel"><strong>/panel</strong></a> açır, yalnız API açarını yazır.
+            Oradan paltar yükləyir. Güzgü linki:
+            <code>/mirror?store=MAĞAZA_ID</code>
+          </p>
+          <a class="btn lime" href="/panel">Mağaza paneli</a>
+        </article>
+      </div>
+    </section>
+
+    <section class="section">
       <div class="faq reveal">
         <p class="faq-label"><i></i>Tez-tez verilən suallar</p>
         <details open>
