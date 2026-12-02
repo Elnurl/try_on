@@ -15,7 +15,7 @@
       href="https://fonts.googleapis.com/css2?family=Manrope:wght@300;400;500;600;700&family=Playfair+Display:wght@600;700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/static/home.css?v=5" />
+    <link rel="stylesheet" href="/static/home.css?v=6" />
   </head>
   <body>
     <header class="site-nav" id="nav">
@@ -34,16 +34,21 @@
     </header>
 
     <section class="hero">
-      <div class="hero-inner">
-        <p class="hero-brand">VİTRİN</p>
-        <h1>Müştəri alış qərarını ekranda verir.</h1>
-        <p>
-          Virtual try-on platforması: paltar vitrini, canlı və ya şəkil sınağı, ölçü seçimi və QR sifariş.
-        </p>
-        <div class="hero-actions">
-          <a class="btn lime" href="/mirror?store=geyim">Canlı güzgü</a>
-          <a class="btn ghost" href="/panel">Mağaza paneli</a>
+      <div class="hero-grid">
+        <div class="hero-inner">
+          <p class="hero-brand">VİTRİN</p>
+          <h1>Müştəri alış qərarını ekranda verir.</h1>
+          <p>
+            Virtual try-on platforması: paltar vitrini, canlı və ya şəkil sınağı, ölçü seçimi və QR sifariş.
+          </p>
+          <div class="hero-actions">
+            <a class="btn lime" href="/mirror?store=geyim">Canlı güzgü</a>
+            <a class="btn ghost" href="/panel">Mağaza paneli</a>
+          </div>
         </div>
+        <figure class="hero-media">
+          <img src="/static/marketing/vto-phone.png" width="720" height="560" alt="Telefonda virtual paltar sınağı" />
+        </figure>
       </div>
     </section>
 
@@ -56,13 +61,9 @@
         </p>
       </div>
       <div class="visual-stage reveal">
-        <div class="stage-frame">
-          <span class="stage-tag">Live mirror</span>
-          <div>
-            <strong>Paltarı seç — üzərində gör</strong>
-            <span>Ekranın qarşısında durun və ya QR etiketi oxudun.</span>
-          </div>
-        </div>
+        <figure class="stage-media">
+          <img src="/static/marketing/vto-iso.png" width="900" height="700" alt="Klassik soyunma otağı və virtual sınaq müqayisəsi" />
+        </figure>
         <div class="stage-aside">
           <div class="step">
             <b>1. Vitrin</b>
@@ -102,20 +103,25 @@
     </section>
 
     <section class="section" id="tarif">
-      <div class="offer reveal">
-        <div>
-          <h2>14 gün risksiz sınaq</h2>
-          <p>
-            İlk 14 gün abunə 0, hər sınama 0.70 AZN (xərc səviyyəsində). Sonra Standart paket:
-            199 AZN/ay + 1.20 AZN/sınama. Giriş variantı: 99 + 1.00.
-          </p>
+      <div class="offer-wrap reveal">
+        <figure class="offer-art">
+          <img src="/static/marketing/vto-line.png" width="480" height="360" alt="Telefonda virtual sınaq" />
+        </figure>
+        <div class="offer">
+          <div>
+            <h2>14 gün risksiz sınaq</h2>
+            <p>
+              İlk 14 gün abunə 0, hər sınama 0.70 AZN (xərc səviyyəsində). Sonra Standart paket:
+              199 AZN/ay + 1.20 AZN/sınama. Giriş variantı: 99 + 1.00.
+            </p>
+          </div>
+          <ul class="offer-list">
+            <li>Sınaq müddəti <span>14 gün</span></li>
+            <li>Sınama limiti <span>45 san</span></li>
+            <li>Sonra əsas tarif <span>199 + 1.20</span></li>
+            <li>Satış komissiyası <span>0%</span></li>
+          </ul>
         </div>
-        <ul class="offer-list">
-          <li>Sınaq müddəti <span>14 gün</span></li>
-          <li>Sınama limiti <span>45 san</span></li>
-          <li>Sonra əsas tarif <span>199 + 1.20</span></li>
-          <li>Satış komissiyası <span>0%</span></li>
-        </ul>
       </div>
     </section>
 
