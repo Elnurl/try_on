@@ -88,4 +88,6 @@ needle = 'Mağazanızda 14 gün risksiz sınayın.</h2><div class="mt-8 flex fle
 if needle in text and cta_sub not in text:
     text = text.replace(needle, f'Mağazanızda 14 gün risksiz sınayın.</h2>{cta_sub}<div class="mt-8 flex flex-wrap items-center justify-center gap-3.5">')
 OUT.write_text(text, encoding="utf-8")
+# Custom package row under public tariffs
+subprocess.run([str(ROOT / "tools" / "patch_tarif_custom.py")], check=False)
 print("wrote", OUT, "bytes", OUT.stat().st_size)
