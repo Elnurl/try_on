@@ -3,15 +3,18 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Eynek VTO — Admin</title>
+    <title>VİTRİN — Admin</title>
     <link rel="icon" href="/static/favicon.svg" />
-    <link rel="stylesheet" href="/static/app.css?v=1" />
+    <link rel="stylesheet" href="/static/app.css?v=2" />
   </head>
   <body>
     <div class="wrap">
       <div class="top">
-        <div class="brand">EYNƏK VTO <small>Admin</small></div>
-        <a href="/studio" class="muted">Studio →</a>
+        <div class="brand">VİTRİN <small>Admin</small></div>
+        <div style="display:flex;gap:12px">
+          <a href="/" class="muted">Sayt</a>
+          <a href="/panel" class="muted">Panel</a>
+        </div>
       </div>
 
       <section class="card" id="loginCard">
@@ -25,11 +28,33 @@
 
       <div id="app" hidden>
         <section class="card">
+          <h2>Analitika <span class="muted" id="periodLabel"></span></h2>
+          <p class="muted" style="margin-top:0">
+            Yalnız sən görürsən. Sınama sayı güzgüdən gəlir; hesab təxmini Standart tariflədir
+            (199 AZN + 1.20 AZN/sınama). 14 günlük sınaqda mağazaya 0.70 yazırsansa, burada düzəliş et.
+          </p>
+          <div class="stats" id="totals"></div>
+          <table>
+            <thead>
+              <tr>
+                <th>Mağaza</th>
+                <th>Geyim</th>
+                <th>Sınama</th>
+                <th>Saniyə</th>
+                <th>Təxmini hesab</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="analytics"></tbody>
+          </table>
+        </section>
+
+        <section class="card">
           <h2>Yeni mağaza / sayt</h2>
-          <p class="muted">Hər sayt (məsələn eynek.store) bir mağazadır. API açarı yalnız bir dəfə göstərilir, onu saxlayın.</p>
+          <p class="muted">API açarı yalnız bir dəfə göstərilir, onu saxlayın və mağaza sahibinə verin.</p>
           <form id="createForm" class="row">
-            <label class="field">ID<input type="text" id="storeId" placeholder="eynek-store" required /></label>
-            <label class="field">Ad<input type="text" id="storeName" placeholder="eynek.store" /></label>
+            <label class="field">ID<input type="text" id="storeId" placeholder="geyim-baku" required /></label>
+            <label class="field">Ad<input type="text" id="storeName" placeholder="Geyim Bakı" /></label>
             <div style="align-self: end"><button class="btn" type="submit">Yarat</button></div>
           </form>
           <p class="error" id="createError"></p>
@@ -68,10 +93,36 @@
         $("secret").textContent = lines.join("\n");
       }
 
-      async function load() {
+      function money(n) {
+        return `${Number(n || 0).toFixed(2).replace(/\.00$/, "")} AZN`;
+      }
+
+      async function loadAnalytics() {
+        const data = await api("/v1/admin/analytics");
+        $("periodLabel").textContent = `(${data.month}.${data.year})`;
+        $("totals").innerHTML = `
+          <div class="stat"><b>${data.totals.tryons}</b><span>Sınama</span></div>
+          <div class="stat"><b>${data.totals.seconds}</b><span>Saniyə</span></div>
+          <div class="stat"><b>${money(data.totals.billTotal)}</b><span>Təxmini cəm</span></div>`;
+        $("analytics").innerHTML = data.stores
+          .map(
+            (s) => `<tr>
+              <td><b>${esc(s.name)}</b><div class="muted">${esc(s.id)}</div></td>
+              <td>${s.garments ?? 0}</td>
+              <td>${s.tryons}</td>
+              <td>${s.seconds}</td>
+              <td>${money(s.billTotal)}<div class="muted">199 + ${s.tryons}×1.20</div></td>
+              <td style="text-align:right;white-space:nowrap">
+                <a class="btn small ghost" href="/mirror?store=${encodeURIComponent(s.id)}" target="_blank">Güzgü</a>
+                <a class="btn small ghost" href="/panel" target="_blank">Panel</a>
+              </td>
+            </tr>`,
+          )
+          .join("") || `<tr><td colspan="6" class="muted">Hələ məlumat yoxdur</td></tr>`;
+      }
+
+      async function loadStores() {
         const data = await api("/v1/admin/stores");
-        $("loginCard").hidden = true;
-        $("app").hidden = false;
         $("stores").innerHTML = data.stores
           .map(
             (s) => `<tr><td>${esc(s.id)}</td><td>${esc(s.name)}</td><td>${s.products}</td>
@@ -85,7 +136,12 @@
           b.onclick = async () => {
             if (!confirm("Köhnə açar işləməyəcək. Davam?")) return;
             const r = await api(`/v1/admin/stores/${b.dataset.key}/key`, { method: "POST" });
-            showSecret([`Mağaza: ${r.id}`, `API açarı: ${r.apiKey}`]);
+            showSecret([
+              `Mağaza: ${r.id}`,
+              `API açarı: ${r.apiKey}`,
+              `Panel: ${location.origin}/panel`,
+              `Güzgü: ${location.origin}/mirror?store=${r.id}`,
+            ]);
             window.scrollTo({ top: 0, behavior: "smooth" });
           };
         });
@@ -101,6 +157,12 @@
             window.scrollTo({ top: 0, behavior: "smooth" });
           };
         });
+      }
+
+      async function load() {
+        await Promise.all([loadAnalytics(), loadStores()]);
+        $("loginCard").hidden = true;
+        $("app").hidden = false;
       }
 
       $("loginForm").addEventListener("submit", async (e) => {
@@ -126,8 +188,8 @@
             `Mağaza: ${r.id}`,
             `API açarı: ${r.apiKey}`,
             "",
-            "Saytda:",
-            `<script src="${location.origin}/sdk/eynek-vto.js" data-store="${r.id}" async><\/script>`,
+            `Panel: ${location.origin}/panel`,
+            `Güzgü: ${location.origin}/mirror?store=${r.id}`,
           ]);
           $("createForm").reset();
           load();

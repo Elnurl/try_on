@@ -261,9 +261,23 @@ function endSession() {
 }
 
 function onSessionEnd(s) {
-  if (s.startedAt) state.liveUsed += Date.now() - s.startedAt;
+  const ran = s.startedAt ? Date.now() - s.startedAt : 0;
+  if (ran) state.liveUsed += ran;
   if (session === s) session = null;
   renderControls();
+  if (ran >= 1000 && auth?.key) {
+    const seconds = Math.min(600, Math.round(ran / 100) / 10);
+    fetch("/v1/mirror/usage", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-API-Key": auth.key },
+      body: JSON.stringify({
+        seconds,
+        garment: state.selected?.id || "",
+        provider: provider || "",
+      }),
+      keepalive: true,
+    }).catch(() => {});
+  }
 }
 
 function budgetLeft() {

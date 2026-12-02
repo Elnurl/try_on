@@ -25,6 +25,7 @@ from starlette.concurrency import run_in_threadpool  # noqa: E402
 from app.anywear import AnywearError, create_live  # noqa: E402
 from app.auth import caller, require_admin  # noqa: E402
 from app import anywear, ikawn  # noqa: E402
+from app.analytics import log_tryon, store_analytics  # noqa: E402
 from app.orders import create_order, get_order, mark_paid, public_order, valid_order_id  # noqa: E402
 from app.garments import (  # noqa: E402
     IMAGE_FILES,
@@ -576,6 +577,30 @@ async def mirror_ikawn_session(body: IkawnSessionRequest, request: Request, who:
     except ikawn.IkawnError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
     return JSONResponse(data, status_code=status, headers={"Cache-Control": "no-store"})
+
+
+class TryonUsageRequest(BaseModel):
+    seconds: float = 0
+    garment: str = ""
+    provider: str = ""
+
+
+@app.post("/v1/mirror/usage")
+def mirror_usage(body: TryonUsageRequest, who: Caller):
+    """Record a finished try-on for per-store admin analytics / billing."""
+    event = log_tryon(
+        who["store"],
+        provider=(body.provider or mirror_provider() or "").strip()[:32],
+        garment=(body.garment or "").strip()[:80],
+        seconds=max(0, min(body.seconds, 600)),
+        status="ended",
+    )
+    return {"ok": True, "id": event["id"]}
+
+
+@app.get("/v1/admin/analytics", dependencies=[Depends(require_admin)])
+def admin_analytics(year: int | None = None, month: int | None = None):
+    return store_analytics(year, month)
 
 
 class OrderRequest(BaseModel):

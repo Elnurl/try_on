@@ -1,0 +1,120 @@
+"""Per-store try-on usage events for admin billing analytics."""
+
+from __future__ import annotations
+
+import json
+import secrets
+import time
+from calendar import monthrange
+from datetime import datetime, timezone
+from pathlib import Path
+
+from app.storage import DATA, _lock, list_stores
+
+EVENTS = DATA / "usage"
+EVENTS.mkdir(parents=True, exist_ok=True)
+
+
+def _month_bounds(year: int, month: int) -> tuple[int, int]:
+    start = datetime(year, month, 1, tzinfo=timezone.utc)
+    last = monthrange(year, month)[1]
+    end = datetime(year, month, last, 23, 59, 59, tzinfo=timezone.utc)
+    return int(start.timestamp()), int(end.timestamp())
+
+
+def log_tryon(
+    store: str,
+    *,
+    provider: str = "",
+    garment: str = "",
+    seconds: float = 0,
+    status: str = "ended",
+) -> dict:
+    now = int(time.time())
+    event = {
+        "id": secrets.token_hex(6),
+        "store": store,
+        "provider": provider or "",
+        "garment": garment or "",
+        "seconds": max(0, round(float(seconds), 3)),
+        "status": status,
+        "createdAt": now,
+    }
+    path = EVENTS / f"{now}_{event['id']}.json"
+    with _lock:
+        path.write_text(json.dumps(event, ensure_ascii=False), encoding="utf-8")
+    return event
+
+
+def _iter_events() -> list[dict]:
+    if not EVENTS.exists():
+        return []
+    out = []
+    for path in EVENTS.glob("*.json"):
+        try:
+            out.append(json.loads(path.read_text(encoding="utf-8")))
+        except Exception:  # noqa: BLE001
+            continue
+    return out
+
+
+def store_analytics(year: int | None = None, month: int | None = None) -> dict:
+    now = datetime.now(timezone.utc)
+    year = year or now.year
+    month = month or now.month
+    start, end = _month_bounds(year, month)
+    events = [e for e in _iter_events() if start <= int(e.get("createdAt") or 0) <= end]
+
+    by_store: dict[str, dict] = {}
+    for store in list_stores():
+        by_store[store["id"]] = {
+            "id": store["id"],
+            "name": store.get("name") or store["id"],
+            "products": store.get("products") or 0,
+            "tryons": 0,
+            "seconds": 0.0,
+            "billTryons": 0.0,
+            "billSub": 199.0,
+            "billTotal": 199.0,
+        }
+
+    for event in events:
+        sid = event.get("store") or ""
+        if sid not in by_store:
+            by_store[sid] = {
+                "id": sid,
+                "name": sid,
+                "products": 0,
+                "tryons": 0,
+                "seconds": 0.0,
+                "billTryons": 0.0,
+                "billSub": 199.0,
+                "billTotal": 199.0,
+            }
+        row = by_store[sid]
+        row["tryons"] += 1
+        row["seconds"] += float(event.get("seconds") or 0)
+
+    from app.garments import list_garments
+
+    for sid, row in by_store.items():
+        try:
+            row["garments"] = len(list_garments(sid))
+        except Exception:  # noqa: BLE001
+            row["garments"] = 0
+        row["seconds"] = round(row["seconds"], 1)
+        # Billing model: Standard 199 + 1.20 per try-on (after trial). Admin sees estimate.
+        row["billTryons"] = round(row["tryons"] * 1.20, 2)
+        row["billTotal"] = round(row["billSub"] + row["billTryons"], 2)
+
+    rows = sorted(by_store.values(), key=lambda r: (-r["tryons"], r["id"]))
+    return {
+        "year": year,
+        "month": month,
+        "stores": rows,
+        "totals": {
+            "tryons": sum(r["tryons"] for r in rows),
+            "seconds": round(sum(r["seconds"] for r in rows), 1),
+            "billTotal": round(sum(r["billTotal"] for r in rows), 2),
+        },
+    }
