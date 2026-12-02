@@ -3,37 +3,181 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Eynek VTO — eynək üçün virtual sınaq SDK</title>
-    <meta name="description" content="Məhsul şəkillərindən 2.5D virtual eynək sınağı. İstənilən sayta bir sətir kodla qoşulur." />
+    <title>VİTRİN — mağazalar üçün virtual try-on</title>
+    <meta
+      name="description"
+      content="Müştəri paltarı geyinmədən üstündə görür, ölçünü seçir və QR ilə sifariş edir. Mağaza üçün virtual güzgü və vitrin."
+    />
     <link rel="icon" href="/static/favicon.svg" />
-    <link rel="stylesheet" href="/static/app.css?v=1" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/static/home.css?v=2" />
   </head>
   <body>
-    <div class="wrap">
-      <div class="top">
-        <div class="brand">EYNƏK VTO</div>
-        <div style="display: flex; gap: 14px"><a href="/studio">Studio</a><a href="/admin" class="muted">Admin</a></div>
-      </div>
+    <header class="site-nav" id="nav">
+      <a class="logo" href="/">VİTRİN</a>
+      <nav class="nav-links" aria-label="Əsas menyu">
+        <a href="#necə">Necə işləyir</a>
+        <a href="#niyə">Niyə</a>
+        <a href="#tarif">Tarif</a>
+        <a href="#developer">Developer</a>
+        <a href="/panel">Panel</a>
+        <a class="nav-cta" href="/mirror?store=geyim">Güzgünü aç</a>
+      </nav>
+    </header>
 
-      <section class="card">
-        <h1>Şəkildən virtual eynək sınağı</h1>
-        <p class="lead">
-          Satıcı 3 məhsul şəkli yükləyir: öndən, soldan, sağdan. Sistem fonu silir, linzaları şəffaf edir, çərçivənin real
-          ölçüsünü hesablayır və 3D qollar qurur. Alıcı kamerada başını çevirdikdə eynək də onunla birlikdə dönür.
+    <section class="hero">
+      <div class="hero-inner">
+        <p class="hero-brand">VİTRİN</p>
+        <h1>Müştəri alış qərarını ekranda verir.</h1>
+        <p>
+          Virtual try-on platforması: paltar vitrini, canlı və ya şəkil sınağı, ölçü seçimi və QR sifariş.
+          Mağazada güzgü kimi, telefon və ya saytda link kimi işləyir.
         </p>
-        <div style="display: flex; gap: 10px; flex-wrap: wrap">
-          <button class="btn" data-eynek-vto="ql2009-c1" data-store="demo" data-eynek-cart="0">Demo: üzündə yoxla</button>
-          <a class="btn ghost" href="/studio">Öz məhsulunu yüklə</a>
+        <div class="hero-actions">
+          <a class="btn lime" href="/mirror?store=geyim">Canlı güzgü</a>
+          <a class="btn ghost" href="/panel">Mağaza paneli</a>
         </div>
-      </section>
+      </div>
+    </section>
 
-      <section class="card">
-        <h2>Sayta qoşmaq</h2>
-        <p class="muted">1. Səhifəyə SDK skriptini əlavə edin (<code>data-store</code> = mağaza ID):</p>
+    <section class="section" id="necə">
+      <div class="section-head reveal">
+        <h2>Alış otağını ekrana gətirin</h2>
+        <p>
+          SeaTech üslubunda sadə axın: müştəri modeli görür, sınaır, əmin olur və sifariş edir —
+          növbə və paltarın sıradan çıxması azalır.
+        </p>
+      </div>
+      <div class="visual-stage reveal">
+        <div class="stage-frame">
+          <span class="stage-tag">Live mirror</span>
+          <div>
+            <strong>Paltarı seç — üzərində gör</strong>
+            <span>Ekranın qarşısında durun və ya QR etiketi oxudun.</span>
+          </div>
+        </div>
+        <div class="stage-aside">
+          <div class="step">
+            <b>1. Vitrin</b>
+            <span>Mağaza panelinə paltar yükləyirsiniz: şəkil, ölçü, qiymət.</span>
+          </div>
+          <div class="step">
+            <b>2. Sınaq</b>
+            <span>Müştəri canlı güzgüdə və ya linklə paltarı özündə görür.</span>
+          </div>
+          <div class="step">
+            <b>3. Ödəniş</b>
+            <span>Ölçü seçir, QR oxuyur, sifarişi tamamlayır.</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section alt" id="niyə">
+      <div class="section-head reveal">
+        <h2>Niyə virtual try-on?</h2>
+        <p>Mağaza sahibinə texniki jargon yox — sürətli seçim, az növbə, daha əmin alış.</p>
+      </div>
+      <div class="why reveal">
+        <article>
+          <h3>Alış əminliyi</h3>
+          <p>Müştəri paltarı geyinmədən üstündə görür, tərəddüd azalır, kassaya yaxınlaşır.</p>
+        </article>
+        <article>
+          <h3>Şəxsi təcrübə</h3>
+          <p>Güzgü və telefon eyni vitrini açır — onlayn alış mağaza hissi verir.</p>
+        </article>
+        <article>
+          <h3>Daha çox kəşf</h3>
+          <p>Bir seansda bir neçə model sınaılır; vitrinə maraq və PR artır.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" id="tarif">
+      <div class="offer reveal">
+        <div>
+          <h2>14 gün risksiz sınaq</h2>
+          <p>
+            İlk 14 gün abunə 0, hər sınama 0.70 AZN (xərc səviyyəsində). Sonra Standart paket:
+            199 AZN/ay + 1.20 AZN/sınama. Giriş variantı: 99 + 1.00.
+          </p>
+        </div>
+        <ul class="offer-list">
+          <li>Sınaq müddəti <span>14 gün</span></li>
+          <li>Sınama limiti <span>45 san</span></li>
+          <li>Sonra əsas tarif <span>199 + 1.20</span></li>
+          <li>Satış komissiyası <span>0%</span></li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="section alt">
+      <div class="section-head reveal">
+        <h2>Tez-tez verilən suallar</h2>
+        <p>Mağaza, texnika və ödəniş haqqında qısa cavablar.</p>
+      </div>
+      <div class="faq reveal">
+        <details open>
+          <summary>Virtual try-on necə işləyir?</summary>
+          <p>
+            Müştəri güzgüdə və ya telefonda paltar seçir. Sistem onu canlı kamerada və ya şəkildə
+            geyindirir. Ölçü seçib QR ilə sifariş edə bilir.
+          </p>
+        </details>
+        <details>
+          <summary>Yalnız mağazada işləyir?</summary>
+          <p>
+            Xeyr. Eyni vitrin ayrıca linklə də açılır: adam QR oxuyur, sınayır və sifariş edir.
+            Güzgü mağazada əlavə kanal kimi qalır.
+          </p>
+        </details>
+        <details>
+          <summary>Bir neçə mağaza eyni anda işləyə bilər?</summary>
+          <p>
+            Vitrin, panel və ödəniş paralel işləyir. Canlı seanslar provayder limitinə görə növbəyə
+            düşə bilər; trafik artdıqca paralel seans artırılır.
+          </p>
+        </details>
+        <details>
+          <summary>Eynək VTO qaldımı?</summary>
+          <p>
+            Bəli. Köhnə eynək SDK və Studio Developer bölməsindədir. Geyim güzgüsü isə
+            <code>/mirror</code> və <code>/panel</code> üzərindədir.
+          </p>
+        </details>
+      </div>
+    </section>
+
+    <section class="section" id="developer">
+      <div class="dev reveal">
+        <h2>Developer</h2>
+        <p class="lead">
+          Eynək VTO SDK və marketplace API. Sayta bir skriptlə qoşulur; geyim güzgüsü isə
+          ayrıca <code>/mirror</code> və <code>/panel</code> linkləridir.
+        </p>
+
+        <div class="dev-actions">
+          <button class="btn" data-eynek-vto="ql2009-c1" data-store="demo" data-eynek-cart="0">
+            Demo: üzündə yoxla
+          </button>
+          <a class="btn ghost" href="/studio">Öz eynəyini yüklə</a>
+          <a class="btn ghost" href="/admin">Admin</a>
+        </div>
+
+        <h3>Sayta qoşmaq</h3>
+        <p class="lead" style="margin-bottom: 8px">1. SDK skripti (<code>data-store</code> = mağaza ID):</p>
         <pre class="code" id="snippet1"></pre>
-        <p class="muted">2. Düymə əlavə edin. <code>data-eynek-hide-missing</code> olsa, VTO-su olmayan məhsulda düymə gizlənir:</p>
+        <p class="lead" style="margin-bottom: 8px">
+          2. Düymə. <code>data-eynek-hide-missing</code> olsa, VTO-su olmayan məhsulda düymə gizlənir:
+        </p>
         <pre class="code">&lt;button data-eynek-vto="SKU" data-eynek-hide-missing&gt;Üzündə yoxla&lt;/button&gt;</pre>
-        <p class="muted">React / SPA üçün JavaScript API:</p>
+        <p class="lead" style="margin-bottom: 8px">React / SPA üçün JavaScript API:</p>
         <pre class="code">EynekVTO.open({
   sku: "SKU",
   lang: "az",                                   // az | ru | en
@@ -47,25 +191,48 @@ EynekVTO.isAvailable("SKU").then((ok) =&gt; { /* düyməni göstər */ });
 
 // TINT ilə eyni element interfeysi:
 // &lt;eynek-vto variant-id="SKU"&gt;&lt;/eynek-vto&gt;  →  document.querySelector("eynek-vto").open()</pre>
-      </section>
 
-      <section class="card">
-        <h2>Server API (marketplace inteqrasiyası)</h2>
+        <h3>Server API (marketplace inteqrasiyası)</h3>
         <pre class="code">POST /v1/products              X-Api-Key: …   multipart: sku, name, sizes=49-18-142, front, left, right
 GET  /v1/products              X-Api-Key: …   mağazanın bütün VTO məhsulları
 DELETE /v1/products/{sku}      X-Api-Key: …
 POST /v1/upload-tokens         X-Api-Key: …   {"seller": "satıcı-id"} → satıcı üçün /studio?token=… linki
 GET  /v1/stores/{store}/products/{sku}        açıq: VTO manifesti (404 = VTO yoxdur)</pre>
-        <p class="muted">
-          Marketplace-də satıcı paneli <code>/v1/upload-tokens</code> ilə link alır və studionu açır. Satıcı yalnız öz
-          məhsullarını görür və dəyişir.
+        <p class="lead" style="margin: 0">
+          Marketplace-də satıcı paneli <code>/v1/upload-tokens</code> ilə link alır və studionu açır.
+          Satıcı yalnız öz məhsullarını görür və dəyişir.
         </p>
-      </section>
-    </div>
+      </div>
+    </section>
+
+    <footer class="site-footer">
+      <div>VİTRİN · virtual try-on platforması</div>
+      <div>
+        <a href="/mirror?store=geyim">Güzgü</a>
+        ·
+        <a href="/panel">Panel</a>
+        ·
+        <a href="#developer">Developer</a>
+        ·
+        <a href="/admin">Admin</a>
+      </div>
+    </footer>
+
     <script src="/sdk/eynek-vto.js" data-store="demo" defer></script>
     <script>
       document.getElementById("snippet1").textContent =
         `<script src="${location.origin}/sdk/eynek-vto.js" data-store="MAĞAZA_ID" async><\/script>`;
+
+      const nav = document.getElementById("nav");
+      const onScroll = () => nav.classList.toggle("scrolled", window.scrollY > 8);
+      onScroll();
+      window.addEventListener("scroll", onScroll, { passive: true });
+
+      const io = new IntersectionObserver(
+        (entries) => entries.forEach((e) => e.isIntersecting && e.target.classList.add("in")),
+        { threshold: 0.16 }
+      );
+      document.querySelectorAll(".reveal").forEach((el) => io.observe(el));
     </script>
   </body>
 </html>
