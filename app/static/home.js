@@ -228,12 +228,26 @@ function initCopyButtons() {
   });
 }
 
+function initFaq() {
+  const list = document.getElementById("faq-list");
+  if (!list) return;
+  list.querySelectorAll("details.faq-item").forEach((item) => {
+    item.addEventListener("toggle", () => {
+      if (!item.open) return;
+      list.querySelectorAll("details.faq-item").forEach((other) => {
+        if (other !== item) other.open = false;
+      });
+    });
+  });
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   initReveal();
   initMobileNav();
   initDeveloper();
   initHeroDemo();
   initCopyButtons();
+  initFaq();
 
   const snippet = document.querySelector("[data-snippet-sdk]");
   if (snippet) {

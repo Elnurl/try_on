@@ -91,4 +91,5 @@ OUT.write_text(text, encoding="utf-8")
 # Custom package row under public tariffs; drop tariff footer note
 subprocess.run([str(ROOT / "tools" / "patch_tarif_custom.py")], check=False)
 subprocess.run([str(ROOT / "tools" / "remove_commission_note.py")], check=False)
+subprocess.run([str(ROOT / "tools" / "fix_faq.py")], check=False)
 print("wrote", OUT, "bytes", OUT.stat().st_size)
