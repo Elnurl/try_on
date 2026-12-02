@@ -19,7 +19,7 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Upload
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
-from pydantic import BaseModel  # noqa: E402
+from pydantic import BaseModel, Field  # noqa: E402
 from starlette.concurrency import run_in_threadpool  # noqa: E402
 
 from app.anywear import AnywearError, create_live  # noqa: E402
@@ -59,8 +59,10 @@ from app.storage import (  # noqa: E402
     issue_upload_token,
     list_products,
     list_stores,
+    live_budget_seconds,
     product_dir,
     rotate_key,
+    set_store_live_budget,
     save_glb_product,
     save_product,
     set_render_mode,
@@ -429,6 +431,19 @@ def admin_create_store(body: StoreRequest):
     return {"id": store_id, "apiKey": key}
 
 
+class LiveBudgetRequest(BaseModel):
+    seconds: int = Field(ge=15, le=120)
+
+
+@app.patch("/v1/admin/stores/{store_id}/live-budget", dependencies=[Depends(require_admin)])
+def admin_live_budget(store_id: str, body: LiveBudgetRequest):
+    try:
+        set_store_live_budget(store_id, body.seconds)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Mağaza tapılmadı.") from exc
+    return {"id": store_id, "live_budget_seconds": body.seconds}
+
+
 @app.post("/v1/admin/stores/{store_id}/key", dependencies=[Depends(require_admin)])
 def admin_rotate_key(store_id: str):
     try:
@@ -559,7 +574,10 @@ def mirror_provider() -> str:
 
 @app.get("/v1/mirror/config")
 def mirror_config(who: Caller):
-    return {"provider": mirror_provider()}
+    return {
+        "provider": mirror_provider(),
+        "live_budget_seconds": live_budget_seconds(who["store"]),
+    }
 
 
 class IkawnSessionRequest(BaseModel):

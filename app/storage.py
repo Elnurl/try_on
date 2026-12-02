@@ -71,7 +71,13 @@ def _hash_key(key: str) -> str:
 def list_stores() -> list[dict]:
     stores = _read_stores()
     return [
-        {"id": sid, "name": s.get("name", sid), "created": s.get("created"), "products": len(list_products(sid))}
+        {
+            "id": sid,
+            "name": s.get("name", sid),
+            "created": s.get("created"),
+            "products": len(list_products(sid)),
+            "live_budget_seconds": live_budget_seconds(sid),
+        }
         for sid, s in sorted(stores.items())
     ]
 
@@ -79,6 +85,33 @@ def list_stores() -> list[dict]:
 def get_store(store_id: str) -> dict | None:
     store = _read_stores().get(store_id)
     return {"id": store_id, "name": store.get("name", store_id)} if store else None
+
+
+def live_budget_seconds(store_id: str) -> int:
+    """Per-store live try-on cap (iKawn billing); default from LIVE_BUDGET_SECONDS env."""
+    try:
+        default = int(os.environ.get("LIVE_BUDGET_SECONDS", "30"))
+    except ValueError:
+        default = 30
+    default = max(15, min(120, default))
+    store = _read_stores().get(store_id) or {}
+    raw = store.get("live_budget_sec")
+    if raw is None:
+        return default
+    try:
+        return max(15, min(120, int(raw)))
+    except (TypeError, ValueError):
+        return default
+
+
+def set_store_live_budget(store_id: str, seconds: int) -> None:
+    seconds = max(15, min(120, int(seconds)))
+    with _lock:
+        stores = _read_stores()
+        if store_id not in stores:
+            raise KeyError(store_id)
+        stores[store_id]["live_budget_sec"] = seconds
+        _write_stores(stores)
 
 
 def create_store(store_id: str, name: str) -> str:

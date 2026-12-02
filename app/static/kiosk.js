@@ -4,7 +4,8 @@ const $ = (id) => document.getElementById(id);
 const AUTH_KEY = "kiosk.auth";
 const IDLE_MS = 20000;
 const RENEW_BEFORE_MS = 4000;
-const LIVE_BUDGET_MS = 45000;
+const DEFAULT_LIVE_BUDGET_MS = 30000;
+let liveBudgetMs = DEFAULT_LIVE_BUDGET_MS;
 const ABSENT_MS = 5000;
 const PERSON_MIN_SHARE = 0.04;
 
@@ -282,7 +283,7 @@ function onSessionEnd(s) {
 
 function budgetLeft() {
   const running = session?.startedAt ? Date.now() - session.startedAt : 0;
-  return LIVE_BUDGET_MS - state.liveUsed - running;
+  return liveBudgetMs - state.liveUsed - running;
 }
 
 function personPresent() {
@@ -777,6 +778,8 @@ async function loadStore() {
     api("/v1/mirror/config"),
   ]);
   provider = config.provider;
+  const sec = Number(config.live_budget_seconds);
+  liveBudgetMs = Number.isFinite(sec) ? Math.max(15000, Math.min(120000, sec * 1000)) : DEFAULT_LIVE_BUDGET_MS;
   if (provider === "ikawn") loadIkawn().catch((err) => toast(err.message, 6000));
   state.garments = data.garments;
   $("brand").textContent = "";

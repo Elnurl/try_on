@@ -191,7 +191,7 @@ Qorumalar (güzgüdə hazırdır):
 - İnsan detektoru (MediaPipe `selfie_multiclass`, istənilən məsafə): kadrda insan yoxdursa seans açılmır,
   5 san insan + toxunuş yoxdursa seans bağlanır, insan qayıdanda avtomatik davam edir.
 - Toxunuş 20 san yoxdursa (və insan getdisə) güzgü başlanğıca qayıdır.
-- Müştəri başına 45 san canlı büdcə (maks. ≈0.61 AZN) → sonra "Davam et" (yeni 45 san). Sayğac qalan büdcəni göstərir.
+- Müştəri başına **30 san** canlı büdcə (default; mağaza/admin `live_budget_sec` 15–120) → sonra "Davam et" (yeni paket). Sayğac qalan büdcəni göstərir. Global default: env `LIVE_BUDGET_SECONDS=30`.
 - Paltar dəyişmək eyni seans daxilində (pulsuz switch).
 
 Növbəti optimallaşdırma (planda):
