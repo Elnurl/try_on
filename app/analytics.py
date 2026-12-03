@@ -103,8 +103,8 @@ def store_analytics(year: int | None = None, month: int | None = None) -> dict:
         except Exception:  # noqa: BLE001
             row["garments"] = 0
         row["seconds"] = round(row["seconds"], 1)
-        # Billing model: Standard 199 + 1.20 per try-on (after trial). Admin sees estimate.
-        row["billTryons"] = round(row["tryons"] * 1.20, 2)
+        # Billing model: Standard 199 + 0.70 per try-on (after trial). Admin sees estimate.
+        row["billTryons"] = round(row["tryons"] * 0.70, 2)
         row["billTotal"] = round(row["billSub"] + row["billTryons"], 2)
 
     rows = sorted(by_store.values(), key=lambda r: (-r["tryons"], r["id"]))

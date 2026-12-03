@@ -31,7 +31,7 @@
           <h2>Analitika <span class="muted" id="periodLabel"></span></h2>
           <p class="muted" style="margin-top:0">
             Yalnız sən görürsən. Sınama sayı güzgüdən gəlir; hesab təxmini Standart tariflədir
-            (199 AZN + 1.20 AZN/sınama). 14 günlük sınaqda mağazaya 0.70 yazırsansa, burada düzəliş et.
+            (199 AZN + 0.70 AZN/sınama). Giriş paketində 1.00 AZN/sınama olur.
           </p>
           <div class="stats" id="totals"></div>
           <table>
@@ -111,7 +111,7 @@
               <td>${s.garments ?? 0}</td>
               <td>${s.tryons}</td>
               <td>${s.seconds}</td>
-              <td>${money(s.billTotal)}<div class="muted">199 + ${s.tryons}×1.20</div></td>
+              <td>${money(s.billTotal)}<div class="muted">199 + ${s.tryons}×0.70</div></td>
               <td style="text-align:right;white-space:nowrap">
                 <a class="btn small ghost" href="/mirror?store=${encodeURIComponent(s.id)}" target="_blank">Güzgü</a>
                 <a class="btn small ghost" href="/panel" target="_blank">Panel</a>
