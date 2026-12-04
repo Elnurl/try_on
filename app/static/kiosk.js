@@ -833,10 +833,30 @@ async function uploadPairMedia(blob, contentType) {
   }
 }
 
+async function poseCountdown(seconds = 3) {
+  const root = $("countdown");
+  const num = $("countdownNum");
+  if (!root || !num) {
+    await new Promise((r) => setTimeout(r, seconds * 1000));
+    return;
+  }
+  root.hidden = false;
+  for (let n = seconds; n >= 1; n--) {
+    num.textContent = String(n);
+    num.style.animation = "none";
+    void num.offsetWidth;
+    num.style.animation = "";
+    state.lastTouch = Date.now();
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  root.hidden = true;
+}
+
 async function fulfillRemoteCapture(kind = "photo") {
   if (pair.capturing || !pair.token) return;
   pair.capturing = true;
   try {
+    await poseCountdown(3);
     if (kind === "video") {
       toast("Video yazılır…", 3500);
       const blob = await recordClip(4000);
@@ -852,6 +872,8 @@ async function fulfillRemoteCapture(kind = "photo") {
   } catch (err) {
     toast(err.message || "Media göndərilmədi", 5000);
   } finally {
+    const cd = $("countdown");
+    if (cd) cd.hidden = true;
     pair.capturing = false;
   }
 }

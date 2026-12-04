@@ -61,6 +61,20 @@ button { font: inherit; cursor: pointer; }
   background: rgba(0,0,0,.3); }
 .spinner { width: 46px; height: 46px; border: 4px solid rgba(255,255,255,.25); border-top-color: #fff; border-radius: 50%; animation: spin .9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+.countdown {
+  position: absolute; inset: 0; z-index: 8; display: grid; place-content: center; justify-items: center; gap: 8px;
+  background: rgba(0,0,0,.28); color: #fff; pointer-events: none;
+}
+.countdown span {
+  font-size: clamp(96px, 18vw, 180px); font-weight: 800; line-height: 1;
+  text-shadow: 0 8px 40px rgba(0,0,0,.45); animation: countPop .85s ease-out;
+}
+.countdown p { margin: 0; font-size: clamp(18px, 2.4vw, 28px); font-weight: 700; letter-spacing: .04em; opacity: .92; }
+@keyframes countPop {
+  0% { transform: scale(1.35); opacity: 0; }
+  25% { transform: scale(1); opacity: 1; }
+  100% { transform: scale(.92); opacity: .85; }
+}
 
 /* Bottom-right product card: size + buy */
 .card-sheet { position: absolute; right: 24px; bottom: 24px; width: min(380px, calc(100vw - 48px)); padding: 18px; border-radius: 22px;

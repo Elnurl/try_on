@@ -201,18 +201,28 @@
     if (selected) setSessionUi(true);
   }
 
+  async function showPoseCountdown(seconds = 3) {
+    for (let n = seconds; n >= 1; n--) {
+      els.barNote.textContent = `Güzgüyə bax — ${n}`;
+      toast(`Poz ver: ${n}`);
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }
+
   async function requestCapture(kind) {
     if (!selected || busy) return;
     busy = true;
     setSessionUi(true);
-    els.barNote.textContent = kind === "video" ? "Video yazılır (~4 san)…" : "Şəkil gözlənilir…";
     try {
       await api(`/v1/mirror/pair/${encodeURIComponent(token)}/capture`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ kind }),
       });
-      const got = await waitForMedia(kind, kind === "video" ? 20000 : 25000);
+      // Mirror also counts 3-2-1 on the big screen before capture.
+      await showPoseCountdown(3);
+      els.barNote.textContent = kind === "video" ? "Video yazılır (~4 san)…" : "Çəkilir…";
+      const got = await waitForMedia(kind, kind === "video" ? 22000 : 20000);
       if (!got) throw new Error(kind === "video" ? "Video hazır olmadı" : "Şəkil hazır olmadı");
       const ext = kind === "video" || got.mime.startsWith("video/") ? "webm" : "jpg";
       downloadBlob(got.blob, `vitrin-${Date.now()}.${ext}`);
