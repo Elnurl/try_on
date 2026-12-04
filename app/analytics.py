@@ -14,6 +14,11 @@ from app.storage import DATA, _lock, list_stores
 EVENTS = DATA / "usage"
 EVENTS.mkdir(parents=True, exist_ok=True)
 
+# Landing Standart estimate (admin analytics).
+STANDARD_SUB_AZN = 249.0
+STANDARD_INCLUDED_TRYONS = 200
+STANDARD_OVERAGE_AZN = 0.80
+
 
 def _month_bounds(year: int, month: int) -> tuple[int, int]:
     start = datetime(year, month, 1, tzinfo=timezone.utc)
@@ -74,8 +79,8 @@ def store_analytics(year: int | None = None, month: int | None = None) -> dict:
             "tryons": 0,
             "seconds": 0.0,
             "billTryons": 0.0,
-            "billSub": 199.0,
-            "billTotal": 199.0,
+            "billSub": STANDARD_SUB_AZN,
+            "billTotal": STANDARD_SUB_AZN,
         }
 
     for event in events:
@@ -88,8 +93,8 @@ def store_analytics(year: int | None = None, month: int | None = None) -> dict:
                 "tryons": 0,
                 "seconds": 0.0,
                 "billTryons": 0.0,
-                "billSub": 199.0,
-                "billTotal": 199.0,
+                "billSub": STANDARD_SUB_AZN,
+                "billTotal": STANDARD_SUB_AZN,
             }
         row = by_store[sid]
         row["tryons"] += 1
@@ -103,8 +108,9 @@ def store_analytics(year: int | None = None, month: int | None = None) -> dict:
         except Exception:  # noqa: BLE001
             row["garments"] = 0
         row["seconds"] = round(row["seconds"], 1)
-        # Billing model: Standard 199 + 0.70 per try-on (after trial). Admin sees estimate.
-        row["billTryons"] = round(row["tryons"] * 0.70, 2)
+        # Standart: 249 AZN includes 200 try-ons; overage 0.80 each.
+        overage = max(0, int(row["tryons"]) - STANDARD_INCLUDED_TRYONS)
+        row["billTryons"] = round(overage * STANDARD_OVERAGE_AZN, 2)
         row["billTotal"] = round(row["billSub"] + row["billTryons"], 2)
 
     rows = sorted(by_store.values(), key=lambda r: (-r["tryons"], r["id"]))
