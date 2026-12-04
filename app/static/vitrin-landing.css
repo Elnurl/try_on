@@ -251,6 +251,13 @@ em { font-style: italic; }
 .price-btn { margin-top: 2rem; width: 100%; padding-block: 0.75rem; }
 .price-card-dark .btn-primary { border-color: transparent; }
 
+.tarif-note {
+  margin: 1.75rem 0 0;
+  max-width: 40rem;
+  font-size: 0.95rem;
+  line-height: 1.55;
+  color: var(--muted-foreground);
+}
 .custom-pack {
   margin-top: 1.5rem;
   display: grid;
