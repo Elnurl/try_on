@@ -14,10 +14,13 @@
       <p class="eyebrow">VİTRİN pult</p>
       <h1 id="storeName">Mağaza</h1>
     </div>
-    <p class="status" id="status">Qoşulur…</p>
+    <div class="top-right">
+      <p class="status" id="status">Qoşulur…</p>
+      <p class="timer" id="timer" hidden></p>
+    </div>
   </header>
 
-  <p class="hint" id="hint">Paltar seç — güzgüdə açılacaq. Sonra şəkil çəkib telefonuna endirə bilərsən.</p>
+  <p class="hint" id="hint">Paltar seç — güzgüdə açılacaq. Şəkil/video endir, bəyəndinsə Al.</p>
 
   <nav class="chips" id="categories" hidden></nav>
   <div class="grid" id="grid"></div>
@@ -34,8 +37,16 @@
   </section>
 
   <footer class="bar" id="bar" hidden>
-    <button type="button" class="primary" id="shotBtn" disabled>Şəkil çək və endir</button>
     <p class="bar-note" id="barNote"></p>
+    <div class="row">
+      <button type="button" class="ctl" id="shotBtn" disabled>Şəkil</button>
+      <button type="button" class="ctl" id="videoBtn" disabled>Video</button>
+    </div>
+    <div class="row">
+      <button type="button" class="ctl" id="pauseBtn" disabled>Pauza</button>
+      <button type="button" class="ctl end" id="endBtn" disabled>Bitir</button>
+    </div>
+    <button type="button" class="primary buy" id="buyBtn" disabled>Al</button>
   </footer>
 
   <div class="toast" id="toast" hidden></div>

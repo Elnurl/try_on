@@ -712,6 +712,7 @@ const pair = {
   pollTimer: 0,
   creating: false,
   capturing: false,
+  lastDisplay: "",
 };
 
 function drawPairQr(text) {
@@ -738,6 +739,47 @@ function setPairStatus(text) {
   if ($("pairStatus")) $("pairStatus").textContent = text;
 }
 
+function displayVideoEl() {
+  const remote = $("render").classList.contains("on") && $("render").querySelector("video");
+  return remote || $("cam");
+}
+
+async function recordClip(ms = 4000) {
+  const video = displayVideoEl();
+  if (!video?.videoWidth || typeof MediaRecorder === "undefined") return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  const ctx = canvas.getContext("2d");
+  const stream = canvas.captureStream(12);
+  const mime = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"]
+    .find((t) => MediaRecorder.isTypeSupported(t)) || "";
+  if (!mime) return null;
+  const chunks = [];
+  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 1_400_000 });
+  rec.ondataavailable = (e) => { if (e.data?.size) chunks.push(e.data); };
+  const stopped = new Promise((resolve) => {
+    rec.onstop = () => resolve(new Blob(chunks, { type: mime.split(";")[0] }));
+  });
+  let drawing = true;
+  const draw = () => {
+    if (!drawing) return;
+    ctx.save();
+    ctx.translate(canvas.width, 0);
+    ctx.scale(-1, 1);
+    ctx.drawImage(video, 0, 0);
+    ctx.restore();
+    requestAnimationFrame(draw);
+  };
+  rec.start(250);
+  draw();
+  await new Promise((r) => setTimeout(r, ms));
+  drawing = false;
+  if (rec.state === "recording") rec.stop();
+  stream.getTracks().forEach((t) => t.stop());
+  return stopped;
+}
+
 async function createRemotePair() {
   if (!auth?.key || pair.creating) return;
   pair.creating = true;
@@ -748,6 +790,7 @@ async function createRemotePair() {
     pair.remoteUrl = data.remote_url;
     pair.expiresAt = (data.expires_at || 0) * 1000;
     pair.seq = data.seq || 0;
+    pair.lastDisplay = "";
     drawPairQr(data.remote_url);
     setPairStatus(data.phone_connected ? "Telefon qoşulub" : "QR oxut");
   } catch (err) {
@@ -757,30 +800,72 @@ async function createRemotePair() {
   }
 }
 
-async function fulfillRemoteCapture() {
+async function pushMirrorDisplay(extra = {}) {
+  if (!pair.token || !auth?.key) return;
+  const timer = session ? Math.max(0, Math.ceil(budgetLeft() / 1000)) : null;
+  const payload = {
+    paused: !!state.paused,
+    live: !!session,
+    timer_sec: timer,
+    ...extra,
+  };
+  const key = JSON.stringify(payload);
+  if (key === pair.lastDisplay && !extra.clear_control) return;
+  pair.lastDisplay = key;
+  try {
+    await api(`/v1/mirror/pair/${encodeURIComponent(pair.token)}/display`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch { /* pair may expire mid-session */ }
+}
+
+async function uploadPairMedia(blob, contentType) {
+  const res = await fetch(`/v1/mirror/pair/${encodeURIComponent(pair.token)}/shot`, {
+    method: "POST",
+    headers: { "X-API-Key": auth.key, "Content-Type": contentType },
+    body: blob,
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.detail || `Xəta ${res.status}`);
+  }
+}
+
+async function fulfillRemoteCapture(kind = "photo") {
   if (pair.capturing || !pair.token) return;
   pair.capturing = true;
   try {
-    const blob = await takeShot();
-    if (!blob) {
-      toast("Şəkil çəkilmədi — kamera hazır deyil.");
-      return;
+    if (kind === "video") {
+      toast("Video yazılır…", 3500);
+      const blob = await recordClip(4000);
+      if (!blob) throw new Error("Video yazılmadı — brauzer dəstəkləmir.");
+      await uploadPairMedia(blob, blob.type || "video/webm");
+      toast("Video telefona göndərildi", 2500);
+    } else {
+      const blob = await takeShot();
+      if (!blob) throw new Error("Şəkil çəkilmədi — kamera hazır deyil.");
+      await uploadPairMedia(blob, "image/jpeg");
+      toast("Şəkil telefona göndərildi", 2500);
     }
-    const res = await fetch(`/v1/mirror/pair/${encodeURIComponent(pair.token)}/shot`, {
-      method: "POST",
-      headers: { "X-API-Key": auth.key, "Content-Type": "image/jpeg" },
-      body: blob,
-    });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      throw new Error(data.detail || `Xəta ${res.status}`);
-    }
-    toast("Şəkil telefona göndərildi", 2500);
   } catch (err) {
-    toast(err.message || "Şəkil göndərilmədi", 5000);
+    toast(err.message || "Media göndərilmədi", 5000);
   } finally {
     pair.capturing = false;
   }
+}
+
+async function fulfillRemoteControl(action) {
+  state.lastTouch = Date.now();
+  if (action === "end") {
+    resetToIdle();
+  } else if (action === "pause") {
+    if (!state.paused) togglePause();
+  } else if (action === "resume") {
+    if (state.paused && state.selected) togglePause();
+  }
+  await pushMirrorDisplay({ clear_control: true });
 }
 
 async function pollRemotePair() {
@@ -793,10 +878,15 @@ async function pollRemotePair() {
     const st = await api(`/v1/mirror/pair/${encodeURIComponent(pair.token)}/poll`);
     if (st.phone_connected) setPairStatus("Telefon qoşulub");
     else if (!$("idle").hidden) setPairStatus("QR oxut");
+    await pushMirrorDisplay();
     if (st.seq === pair.seq) return;
     pair.seq = st.seq;
-    if (st.capture_requested) {
-      await fulfillRemoteCapture();
+    if (st.control) {
+      await fulfillRemoteControl(st.control);
+      return;
+    }
+    if (st.capture_kind || st.capture_requested) {
+      await fulfillRemoteCapture(st.capture_kind || "photo");
       return;
     }
     if (st.garment_id) {
@@ -812,6 +902,7 @@ async function pollRemotePair() {
         state.size = st.size;
         renderSizes();
       }
+      await pushMirrorDisplay();
     }
   } catch (err) {
     if (err.status === 404) {

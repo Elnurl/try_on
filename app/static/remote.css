@@ -13,7 +13,13 @@ button { font: inherit; cursor: pointer; }
 }
 .eyebrow { margin: 0; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: #6f675d; }
 .top h1 { margin: 4px 0 0; font-size: 22px; }
-.status { margin: 0; font-size: 13px; color: #6f675d; text-align: right; max-width: 40%; }
+.top-right { text-align: right; }
+.status { margin: 0; font-size: 13px; color: #6f675d; }
+.timer {
+  margin: 4px 0 0; display: inline-grid; place-items: center;
+  min-width: 36px; height: 28px; padding: 0 8px; border-radius: 999px;
+  background: #1d1a16; color: #fff; font-weight: 700; font-size: 13px;
+}
 .hint { margin: 0 16px 12px; color: #6f675d; font-size: 14px; }
 
 .chips {
@@ -27,7 +33,7 @@ button { font: inherit; cursor: pointer; }
 
 .grid {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
-  padding: 0 16px 120px;
+  padding: 0 16px 220px;
 }
 .card {
   border: 0; padding: 0; border-radius: 16px; overflow: hidden; background: #fff;
@@ -56,23 +62,31 @@ button { font: inherit; cursor: pointer; }
   background: #fff; font-weight: 600;
 }
 .sizes button.active { background: #1d1a16; color: #fff; border-color: #1d1a16; }
+
 .primary {
   border: 0; border-radius: 12px; min-height: 46px; padding: 0 16px;
   background: #1d1a16; color: #fff; font-weight: 700;
 }
-.primary:disabled { opacity: .45; }
+.primary:disabled, .ctl:disabled { opacity: .45; }
+.primary.buy { width: 100%; font-size: 17px; }
 
 .bar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 6;
-  padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
-  background: rgba(244,241,236,.94); backdrop-filter: blur(10px);
+  padding: 10px 16px calc(12px + env(safe-area-inset-bottom));
+  background: rgba(244,241,236,.96); backdrop-filter: blur(10px);
   border-top: 1px solid #e6e0d6;
+  display: grid; gap: 8px;
 }
-.bar .primary { width: 100%; }
-.bar-note { margin: 8px 0 0; text-align: center; font-size: 12px; color: #6f675d; }
+.bar-note { margin: 0; text-align: center; font-size: 12px; color: #6f675d; min-height: 1.2em; }
+.row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ctl {
+  border: 1px solid #d9d2c6; border-radius: 12px; min-height: 44px;
+  background: #fff; color: #1d1a16; font-weight: 700;
+}
+.ctl.end { background: #1d1a16; color: #fff; border-color: #1d1a16; }
 
 .toast {
-  position: fixed; left: 50%; bottom: 110px; transform: translateX(-50%);
+  position: fixed; left: 50%; bottom: 210px; transform: translateX(-50%);
   background: #1d1a16; color: #fff; padding: 10px 14px; border-radius: 999px;
   font-size: 14px; z-index: 20; max-width: 90%;
 }

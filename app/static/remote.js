@@ -1,34 +1,43 @@
 (() => {
   const params = new URLSearchParams(location.search);
   const token = (params.get("pair") || params.get("code") || "").trim();
-  const storeNameEl = document.getElementById("storeName");
-  const statusEl = document.getElementById("status");
-  const hintEl = document.getElementById("hint");
-  const categoriesEl = document.getElementById("categories");
-  const gridEl = document.getElementById("grid");
-  const emptyEl = document.getElementById("empty");
-  const detailEl = document.getElementById("detail");
-  const detailImg = document.getElementById("detailImg");
-  const detailName = document.getElementById("detailName");
-  const detailPrice = document.getElementById("detailPrice");
-  const sizesEl = document.getElementById("sizes");
-  const applyBtn = document.getElementById("applyBtn");
-  const barEl = document.getElementById("bar");
-  const shotBtn = document.getElementById("shotBtn");
-  const barNote = document.getElementById("barNote");
-  const toastEl = document.getElementById("toast");
+  const els = {
+    storeName: document.getElementById("storeName"),
+    status: document.getElementById("status"),
+    timer: document.getElementById("timer"),
+    hint: document.getElementById("hint"),
+    categories: document.getElementById("categories"),
+    grid: document.getElementById("grid"),
+    empty: document.getElementById("empty"),
+    detail: document.getElementById("detail"),
+    detailImg: document.getElementById("detailImg"),
+    detailName: document.getElementById("detailName"),
+    detailPrice: document.getElementById("detailPrice"),
+    sizes: document.getElementById("sizes"),
+    applyBtn: document.getElementById("applyBtn"),
+    bar: document.getElementById("bar"),
+    shotBtn: document.getElementById("shotBtn"),
+    videoBtn: document.getElementById("videoBtn"),
+    pauseBtn: document.getElementById("pauseBtn"),
+    endBtn: document.getElementById("endBtn"),
+    buyBtn: document.getElementById("buyBtn"),
+    barNote: document.getElementById("barNote"),
+    toast: document.getElementById("toast"),
+  };
 
   let catalog = [];
   let selected = null;
   let selectedSize = "";
   let category = "all";
   let toastTimer = 0;
+  let busy = false;
+  let mirrorPaused = false;
 
   function toast(msg) {
-    toastEl.textContent = msg;
-    toastEl.hidden = false;
+    els.toast.textContent = msg;
+    els.toast.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { toastEl.hidden = true; }, 2200);
+    toastTimer = setTimeout(() => { els.toast.hidden = true; }, 2200);
   }
 
   function money(g) {
@@ -40,8 +49,8 @@
   }
 
   function setStatus(text, ok) {
-    statusEl.textContent = text;
-    statusEl.style.color = ok ? "#1f7a3a" : "#6f675d";
+    els.status.textContent = text;
+    els.status.style.color = ok ? "#1f7a3a" : "#6f675d";
   }
 
   async function api(path, opts) {
@@ -63,27 +72,39 @@
     return catalog.filter((g) => (g.category || "digər") === category);
   }
 
+  function setSessionUi(active) {
+    els.bar.hidden = !active;
+    els.shotBtn.disabled = !active || busy;
+    els.videoBtn.disabled = !active || busy;
+    els.pauseBtn.disabled = !active || busy;
+    els.endBtn.disabled = !active || busy;
+    const needSize = selected && sizeLabels(selected).length > 0 && !selectedSize;
+    els.buyBtn.disabled = !active || busy || needSize;
+    els.buyBtn.textContent = selected ? `Al · ${money(selected)}` : "Al";
+    els.pauseBtn.textContent = mirrorPaused ? "Davam et" : "Pauza";
+  }
+
   function renderCategories() {
     const cats = [...new Set(catalog.map((g) => g.category).filter(Boolean))].sort();
     if (cats.length < 2) {
-      categoriesEl.hidden = true;
+      els.categories.hidden = true;
       return;
     }
-    categoriesEl.hidden = false;
-    categoriesEl.innerHTML = "";
+    els.categories.hidden = false;
+    els.categories.innerHTML = "";
     const all = document.createElement("button");
     all.type = "button";
     all.textContent = "Hamısı";
     all.className = category === "all" ? "active" : "";
     all.onclick = () => { category = "all"; render(); };
-    categoriesEl.appendChild(all);
+    els.categories.appendChild(all);
     for (const c of cats) {
       const b = document.createElement("button");
       b.type = "button";
       b.textContent = c;
       b.className = category === c ? "active" : "";
       b.onclick = () => { category = c; render(); };
-      categoriesEl.appendChild(b);
+      els.categories.appendChild(b);
     }
   }
 
@@ -91,10 +112,10 @@
     selected = g;
     const sizes = sizeLabels(g);
     selectedSize = sizes[0] || "";
-    detailImg.src = g.thumb || g.image || "";
-    detailName.textContent = g.name || "Məhsul";
-    detailPrice.textContent = money(g);
-    sizesEl.innerHTML = "";
+    els.detailImg.src = g.thumb || g.image || "";
+    els.detailName.textContent = g.name || "Məhsul";
+    els.detailPrice.textContent = money(g);
+    els.sizes.innerHTML = "";
     for (const s of sizes) {
       const b = document.createElement("button");
       b.type = "button";
@@ -102,26 +123,27 @@
       b.className = s === selectedSize ? "active" : "";
       b.onclick = () => {
         selectedSize = s;
-        [...sizesEl.children].forEach((el) => {
+        [...els.sizes.children].forEach((el) => {
           el.classList.toggle("active", el.textContent === selectedSize);
         });
+        setSessionUi(true);
       };
-      sizesEl.appendChild(b);
+      els.sizes.appendChild(b);
     }
-    detailEl.hidden = false;
-    barEl.hidden = true;
+    els.detail.hidden = false;
+    els.bar.hidden = true;
     renderCards();
   }
 
   function closeDetail() {
-    detailEl.hidden = true;
-    barEl.hidden = !selected;
+    els.detail.hidden = true;
+    setSessionUi(!!selected);
   }
 
   function renderCards() {
     const items = filtered();
-    gridEl.innerHTML = "";
-    emptyEl.hidden = items.length > 0;
+    els.grid.innerHTML = "";
+    els.empty.hidden = items.length > 0;
     for (const g of items) {
       const b = document.createElement("button");
       b.type = "button";
@@ -133,7 +155,7 @@
           <span>${money(g)}</span>
         </div>`;
       b.onclick = () => openDetail(g);
-      gridEl.appendChild(b);
+      els.grid.appendChild(b);
     }
   }
 
@@ -142,92 +164,189 @@
     renderCards();
   }
 
-  applyBtn.addEventListener("click", async () => {
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  async function waitForMedia(kind, waitMs) {
+    const deadline = Date.now() + waitMs;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 700));
+      const st = await api(`/v1/mirror/pair/${encodeURIComponent(token)}`);
+      syncMirror(st);
+      if (st.has_media && (!kind || st.media_kind === kind || (kind === "photo" && st.has_shot))) {
+        const res = await fetch(`/v1/mirror/pair/${encodeURIComponent(token)}/media`);
+        if (res.ok) return { blob: await res.blob(), mime: res.headers.get("content-type") || "" };
+      }
+    }
+    return null;
+  }
+
+  function syncMirror(st) {
+    mirrorPaused = !!st.mirror_paused;
+    if (st.mirror_timer_sec != null && st.mirror_live) {
+      els.timer.hidden = false;
+      els.timer.textContent = String(st.mirror_timer_sec);
+    } else {
+      els.timer.hidden = true;
+    }
+    if (selected) setSessionUi(true);
+  }
+
+  async function requestCapture(kind) {
+    if (!selected || busy) return;
+    busy = true;
+    setSessionUi(true);
+    els.barNote.textContent = kind === "video" ? "Video yazılır (~4 san)…" : "Şəkil gözlənilir…";
+    try {
+      await api(`/v1/mirror/pair/${encodeURIComponent(token)}/capture`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind }),
+      });
+      const got = await waitForMedia(kind, kind === "video" ? 20000 : 25000);
+      if (!got) throw new Error(kind === "video" ? "Video hazır olmadı" : "Şəkil hazır olmadı");
+      const ext = kind === "video" || got.mime.startsWith("video/") ? "webm" : "jpg";
+      downloadBlob(got.blob, `vitrin-${Date.now()}.${ext}`);
+      els.barNote.textContent = kind === "video" ? "Video endirildi" : "Şəkil endirildi";
+      toast(kind === "video" ? "Video telefonuna endirildi" : "Şəkil telefonuna endirildi");
+    } catch (e) {
+      els.barNote.textContent = e.message || "Xəta";
+      toast(e.message || "Alınmadı");
+    } finally {
+      busy = false;
+      setSessionUi(true);
+    }
+  }
+
+  async function sendControl(action) {
+    if (busy) return;
+    busy = true;
+    setSessionUi(true);
+    try {
+      const st = await api(`/v1/mirror/pair/${encodeURIComponent(token)}/control`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      if (action === "end") {
+        selected = null;
+        selectedSize = "";
+        els.bar.hidden = true;
+        els.barNote.textContent = "";
+        els.timer.hidden = true;
+        setStatus("Bitdi — yenidən paltar seç", true);
+        renderCards();
+        toast("Sessiya bitdi");
+      } else {
+        mirrorPaused = action === "pause" ? true : action === "resume" ? false : mirrorPaused;
+        els.barNote.textContent = mirrorPaused ? "Pauza" : "Davam edir";
+        syncMirror(st);
+        toast(mirrorPaused ? "Pauza" : "Davam");
+      }
+    } catch (e) {
+      toast(e.message || "İdarə alınmadı");
+    } finally {
+      busy = false;
+      setSessionUi(!!selected);
+    }
+  }
+
+  els.applyBtn.addEventListener("click", async () => {
     if (!selected) return;
-    applyBtn.disabled = true;
+    els.applyBtn.disabled = true;
     try {
       await api(`/v1/mirror/pair/${encodeURIComponent(token)}/select`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          garment: selected.id,
-          size: selectedSize || null,
-        }),
+        body: JSON.stringify({ garment: selected.id, size: selectedSize || null }),
       });
       toast("Güzgüdə göstərilir");
       setStatus("Qoşulub", true);
       closeDetail();
-      barEl.hidden = false;
-      shotBtn.disabled = false;
-      barNote.textContent = selected.name || "";
+      els.barNote.textContent = selected.name || "";
+      setSessionUi(true);
     } catch (e) {
       toast(e.message || "Seçim alınmadı");
       setStatus("Yenidən QR oxut", false);
     } finally {
-      applyBtn.disabled = false;
+      els.applyBtn.disabled = false;
     }
   });
 
-  shotBtn.addEventListener("click", async () => {
-    shotBtn.disabled = true;
-    barNote.textContent = "Şəkil gözlənilir…";
+  els.shotBtn.addEventListener("click", () => requestCapture("photo"));
+  els.videoBtn.addEventListener("click", () => requestCapture("video"));
+  els.pauseBtn.addEventListener("click", () => sendControl(mirrorPaused ? "resume" : "pause"));
+  els.endBtn.addEventListener("click", () => sendControl("end"));
+
+  els.buyBtn.addEventListener("click", async () => {
+    if (!selected || busy) return;
+    const sizes = sizeLabels(selected);
+    if (sizes.length && !selectedSize) {
+      toast("Əvvəl ölçü seçin");
+      openDetail(selected);
+      return;
+    }
+    busy = true;
+    setSessionUi(true);
+    els.barNote.textContent = "Ödəniş hazırlanır…";
     try {
-      await api(`/v1/mirror/pair/${encodeURIComponent(token)}/capture`, { method: "POST" });
-      const deadline = Date.now() + 25000;
-      let blob = null;
-      while (Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 700));
-        const st = await api(`/v1/mirror/pair/${encodeURIComponent(token)}`);
-        if (st.has_shot) {
-          const shot = await fetch(`/v1/mirror/pair/${encodeURIComponent(token)}/shot.jpg`);
-          if (shot.ok) {
-            blob = await shot.blob();
-            break;
-          }
-        }
-      }
-      if (!blob) throw new Error("Şəkil hazır olmadı");
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `vitrin-${Date.now()}.jpg`;
-      a.rel = "noopener";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      barNote.textContent = "Şəkil endirildi";
-      toast("Şəkil telefonuna endirildi");
+      const order = await api(`/v1/mirror/pair/${encodeURIComponent(token)}/order`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ size: selectedSize || null }),
+      });
+      const payUrl = order.payUrl || `/pay/${order.id}`;
+      els.barNote.textContent = "Ödənişə keçilir…";
+      location.href = payUrl;
     } catch (e) {
-      barNote.textContent = e.message || "Xəta";
-      toast(e.message || "Şəkil alınmadı");
-    } finally {
-      shotBtn.disabled = false;
+      els.barNote.textContent = e.message || "Xəta";
+      toast(e.message || "Sifariş alınmadı");
+      busy = false;
+      setSessionUi(true);
     }
   });
 
   document.addEventListener("click", (e) => {
-    if (!detailEl.hidden && !detailEl.contains(e.target) && !e.target.closest(".card")) {
+    if (!els.detail.hidden && !els.detail.contains(e.target) && !e.target.closest(".card")) {
       closeDetail();
     }
   });
 
+  async function pollMirror() {
+    if (!token || !selected) return;
+    try {
+      const st = await api(`/v1/mirror/pair/${encodeURIComponent(token)}`);
+      syncMirror(st);
+    } catch { /* ignore transient */ }
+  }
+
   async function boot() {
     if (!token) {
       setStatus("Kod yoxdur", false);
-      hintEl.textContent = "Güzgüdəki QR kodu oxut.";
+      els.hint.textContent = "Güzgüdəki QR kodu oxut.";
       return;
     }
     try {
       const data = await api(`/v1/mirror/pair/${encodeURIComponent(token)}`);
       catalog = Array.isArray(data.garments) ? data.garments : [];
-      storeNameEl.textContent = data.store_name || "Mağaza";
+      els.storeName.textContent = data.store_name || "Mağaza";
       setStatus("Qoşulub", true);
+      syncMirror(data);
       render();
-      if (!catalog.length) emptyEl.hidden = false;
+      if (!catalog.length) els.empty.hidden = false;
+      setInterval(pollMirror, 1500);
     } catch (e) {
       setStatus("Kod etibarsız", false);
-      hintEl.textContent = e.message || "Yenidən QR oxut.";
+      els.hint.textContent = e.message || "Yenidən QR oxut.";
     }
   }
 

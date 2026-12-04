@@ -662,6 +662,25 @@ class PairSelectRequest(BaseModel):
     size: str | None = None
 
 
+class PairCaptureRequest(BaseModel):
+    kind: str = "photo"
+
+
+class PairControlRequest(BaseModel):
+    action: str
+
+
+class PairDisplayRequest(BaseModel):
+    paused: bool | None = None
+    live: bool | None = None
+    timer_sec: int | None = None
+    clear_control: bool = False
+
+
+class PairOrderRequest(BaseModel):
+    size: str | None = None
+
+
 @app.post("/v1/mirror/pair/{token}/select")
 def mirror_pair_select(token: str, body: PairSelectRequest):
     p = _pair_or_404(token)
@@ -676,49 +695,115 @@ def mirror_pair_select(token: str, body: PairSelectRequest):
 
 
 @app.post("/v1/mirror/pair/{token}/capture")
-def mirror_pair_capture(token: str):
-    p = mirror_pair.request_capture(token)
+def mirror_pair_capture(token: str, body: PairCaptureRequest | None = None):
+    kind = (body.kind if body else "photo") or "photo"
+    if kind not in {"photo", "video"}:
+        raise HTTPException(status_code=422, detail="kind photo və ya video olmalıdır.")
+    p = mirror_pair.request_capture(token, kind)
     if not p:
         raise HTTPException(status_code=404, detail="QR vaxtı bitib. Güzgüdə yenisini oxuyun.")
     return mirror_pair.public_state(p)
 
 
+@app.post("/v1/mirror/pair/{token}/control")
+def mirror_pair_control(token: str, body: PairControlRequest):
+    if body.action not in {"pause", "resume", "end"}:
+        raise HTTPException(status_code=422, detail="action: pause, resume və ya end.")
+    p = mirror_pair.request_control(token, body.action)
+    if not p:
+        raise HTTPException(status_code=404, detail="QR vaxtı bitib. Güzgüdə yenisini oxuyun.")
+    return mirror_pair.public_state(p)
+
+
+@app.post("/v1/mirror/pair/{token}/order")
+def mirror_pair_order(token: str, body: PairOrderRequest, request: Request):
+    """Phone creates checkout from the active pair garment (no store API key)."""
+    p = _pair_or_404(token)
+    mirror_pair.touch_phone(token)
+    garment_id = p.garment_id
+    if not garment_id or not valid_garment_id(garment_id):
+        raise HTTPException(status_code=422, detail="Əvvəl paltar seçin.")
+    m = get_garment(p.store, garment_id)
+    if not m:
+        raise HTTPException(status_code=404, detail="Geyim tapılmadı.")
+    size = body.size if body.size is not None else p.size
+    sizes = m.get("sizes") or []
+    if sizes:
+        if not size:
+            raise HTTPException(status_code=422, detail="Ölçü seçin.")
+        match = next((s for s in sizes if s.get("label") == size), None)
+        if not match:
+            raise HTTPException(status_code=422, detail="Bu ölçü yoxdur.")
+        if match.get("stock") == 0:
+            raise HTTPException(status_code=422, detail="Bu ölçü bitib.")
+    public = base_url(request)
+    garment = public_garment(m, public)
+    order = create_order(p.store, garment, size, public)
+    mirror_pair.set_order(token, order["id"], order["payUrl"])
+    return public_order(order)
+
+
 @app.get("/v1/mirror/pair/{token}/poll")
 def mirror_pair_poll(token: str, who: Caller):
-    """Mirror display polls for phone commands (select / capture)."""
+    """Mirror display polls for phone commands (select / capture / control)."""
     p = _pair_or_404(token)
     if p.store != who["store"]:
         raise HTTPException(status_code=403, detail="Bu QR başqa mağazaya aiddir.")
     return mirror_pair.public_state(p)
 
 
+@app.post("/v1/mirror/pair/{token}/display")
+def mirror_pair_display(token: str, body: PairDisplayRequest, who: Caller):
+    """Mirror pushes live/pause/timer state for the phone UI."""
+    p = _pair_or_404(token)
+    if p.store != who["store"]:
+        raise HTTPException(status_code=403, detail="Bu QR başqa mağazaya aiddir.")
+    updated = mirror_pair.set_mirror_status(
+        token,
+        paused=body.paused,
+        live=body.live,
+        timer_sec=body.timer_sec,
+        clear_control=body.clear_control,
+    )
+    return mirror_pair.public_state(updated)
+
+
 @app.post("/v1/mirror/pair/{token}/shot")
 async def mirror_pair_shot(token: str, who: Caller, request: Request):
-    """Mirror uploads JPEG bytes after fulfilling a capture request."""
+    """Mirror uploads JPEG/WebM after fulfilling a capture request."""
     p = _pair_or_404(token)
     if p.store != who["store"]:
         raise HTTPException(status_code=403, detail="Bu QR başqa mağazaya aiddir.")
     data = await request.body()
-    if not data or len(data) > 8_000_000:
-        raise HTTPException(status_code=400, detail="Şəkil göndərilmədi.")
-    # Allow data URL from older clients
+    ctype = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
     if data[:5] == b"data:":
         import base64
 
         try:
-            data = base64.b64decode(data.split(b",", 1)[1])
+            header, b64 = data.split(b",", 1)
+            if b"video" in header:
+                ctype = "video/webm"
+            else:
+                ctype = "image/jpeg"
+            data = base64.b64decode(b64)
         except Exception as exc:  # noqa: BLE001
-            raise HTTPException(status_code=400, detail="Şəkil oxunmadı.") from exc
-    updated = mirror_pair.save_shot(token, data)
+            raise HTTPException(status_code=400, detail="Media oxunmadı.") from exc
+    if not ctype or ctype == "application/octet-stream":
+        ctype = "video/webm" if data[:4] == b"\x1aE\xdf\xa3" else "image/jpeg"
+    limit = mirror_pair.VIDEO_MAX_BYTES if ctype.startswith("video/") else mirror_pair.PHOTO_MAX_BYTES
+    if not data or len(data) > limit:
+        raise HTTPException(status_code=400, detail="Media göndərilmədi.")
+    updated = mirror_pair.save_media(token, data, ctype)
     return mirror_pair.public_state(updated)
 
 
 @app.get("/v1/mirror/pair/{token}/shot.jpg")
-def mirror_pair_shot_download(token: str):
-    jpeg, _at = mirror_pair.take_shot_bytes(token)
-    if not jpeg:
-        raise HTTPException(status_code=404, detail="Şəkil hələ hazır deyil.")
-    return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+@app.get("/v1/mirror/pair/{token}/media")
+def mirror_pair_media_download(token: str):
+    data, mime, _at = mirror_pair.take_media_bytes(token)
+    if not data:
+        raise HTTPException(status_code=404, detail="Media hələ hazır deyil.")
+    return Response(data, media_type=mime or "application/octet-stream", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/v1/admin/analytics", dependencies=[Depends(require_admin)])
