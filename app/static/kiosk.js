@@ -1097,7 +1097,7 @@ $("qrClose").onclick = () => { $("qrSheet").hidden = true; };
 function showGarmentQr(g) {
   if (!window.qrcode) { toast("QR kitabxanası yüklənmədi."); return; }
   const qr = window.qrcode(0, "M");
-  qr.addData(`${QR_PREFIX}${auth.store}:${g.id}`);
+  qr.addData(`${location.origin}/remote?store=${encodeURIComponent(auth.store)}&add=${encodeURIComponent(g.id)}`);
   qr.make();
   const canvas = $("qrCanvas");
   const n = qr.getModuleCount();
