@@ -192,7 +192,6 @@ em { font-style: italic; }
 }
 .mirror-photo {
   width: 100%;
-  filter: grayscale(1) contrast(1.05);
 }
 .benefit-list {
   margin: 2.5rem 0 0;
