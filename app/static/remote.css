@@ -22,6 +22,30 @@ button { font: inherit; cursor: pointer; }
 }
 .hint { margin: 0 16px 12px; color: #6f675d; font-size: 14px; }
 
+.picks { margin: 0 16px 14px; padding: 12px; border-radius: 16px; background: #fff; box-shadow: 0 1px 0 rgba(0,0,0,.04); }
+.picks-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.picks-head h2 { margin: 0; font-size: 16px; }
+.text-btn { border: 0; background: none; color: #6f675d; font-weight: 600; font-size: 13px; padding: 4px 0; }
+.picks-list { display: grid; gap: 8px; }
+.pick {
+  display: grid; grid-template-columns: 52px 1fr auto; gap: 10px; align-items: center;
+  width: 100%; border: 1px solid #e8e2d8; border-radius: 12px; padding: 8px; background: #faf8f5; text-align: left;
+}
+.pick.active { border-color: #c8901c; background: #fff8ea; }
+.pick img { width: 52px; height: 68px; object-fit: cover; border-radius: 8px; background: #ddd; }
+.pick-meta { display: grid; gap: 2px; min-width: 0; }
+.pick-meta b { font-size: 14px; }
+.pick-meta small { color: #6f675d; font-size: 12px; }
+.pick-action { font-size: 12px; font-weight: 700; color: #6f675d; }
+.pick.active .pick-action { color: #1f7a3a; }
+.picks-empty { margin: 4px 0 0; color: #6f675d; font-size: 13px; }
+
+.connect {
+  margin: 0 16px 14px; padding: 14px; border-radius: 16px;
+  background: #1d1a16; color: #fff;
+}
+.connect p { margin: 0; font-size: 14px; line-height: 1.45; }
+
 .chips {
   display: flex; gap: 8px; overflow-x: auto; padding: 0 16px 10px;
 }

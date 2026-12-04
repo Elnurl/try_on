@@ -636,7 +636,7 @@ def mirror_pair_create(who: Caller, request: Request):
         raise HTTPException(status_code=403, detail="Yalnız mağaza açarı ilə.")
     p = mirror_pair.create_pair(who["store"])
     public = base_url(request)
-    remote_url = f"{public}/remote?pair={p.token}"
+    remote_url = f"{public}/remote?store={p.store}&pair={p.token}"
     return {
         **mirror_pair.public_state(p),
         "remote_url": remote_url,

@@ -4,11 +4,11 @@ Qısa spesifikasiya (MVP). Vizyon: FXMirror tipli — telefon kataloq, böyük e
 
 ## Axın
 
-1. Güzgü attract ekranı: böyük QR + “Telefonla seç”.
-2. Alıcı QR oxuyur → mobil brauzer açılır (app yox).
-3. Telefonda paltar/ölçü seçilir → güzgüdə eyni paltar VTO-da açılır.
-4. Alıcı güzgüdə özünü görür; telefonda **Şəkil çək** / **Video yaz** / **Endir**.
-5. Sessiyanın sonu: timeout, “Bitir”, və ya növbəti alıcı QR.
+1. Alıcı rəfdə paltarı bəyənir → paltar QR-ını **telefonla** oxuyur.
+2. Telefonda **/remote?store=&add=** açılır → məhsul **Seçdiklərim**-ə düşür.
+3. Alıcı güzgüyə yaxınlaşır → güzgü QR-ını oxuyur (`/remote?store=&pair=`).
+4. Telefon güzgüyə qoşulur → seçilmiş paltar güzgüdə VTO-da açılır.
+5. Telefonda **Şəkil / Video / Pauza / Bitir / Al**.
 
 ## Ekranlar
 

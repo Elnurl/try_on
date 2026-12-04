@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-  <title>VİTRİN — Telefon pult</title>
+  <title>VİTRİN — Seçdiklərim</title>
   <link rel="icon" href="/static/favicon.svg" />
   <link rel="stylesheet" href="/static/remote.css" />
   <script src="/static/remote.js" defer></script>
@@ -11,16 +11,29 @@
 <body>
   <header class="top">
     <div>
-      <p class="eyebrow">VİTRİN pult</p>
+      <p class="eyebrow">VİTRİN</p>
       <h1 id="storeName">Mağaza</h1>
     </div>
     <div class="top-right">
-      <p class="status" id="status">Qoşulur…</p>
+      <p class="status" id="status">Hazırlanır…</p>
       <p class="timer" id="timer" hidden></p>
     </div>
   </header>
 
-  <p class="hint" id="hint">Paltar seç — güzgüdə açılacaq. Şəkil/video endir, bəyəndinsə Al.</p>
+  <p class="hint" id="hint">Paltarın QR-ını oxut — Seçdiklərimə düşür. Sonra güzgüdəki QR ilə bağla.</p>
+
+  <section class="picks" id="picksSection" hidden>
+    <div class="picks-head">
+      <h2>Seçdiklərim</h2>
+      <button type="button" class="text-btn" id="clearPicks" hidden>Təmizlə</button>
+    </div>
+    <div class="picks-list" id="picksList"></div>
+    <p class="picks-empty" id="picksEmpty" hidden>Hələ paltar yoxdur — rəfdəki QR-ı oxut.</p>
+  </section>
+
+  <section class="connect" id="connectBox" hidden>
+    <p id="connectText">İndi güzgüyə yaxınlaş və ekrandakı QR-ı oxut — seçdiyin paltar güzgüdə açılacaq.</p>
+  </section>
 
   <nav class="chips" id="categories" hidden></nav>
   <div class="grid" id="grid"></div>

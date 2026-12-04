@@ -142,7 +142,8 @@ function render() {
 
 function printLabel(g) {
   const qr = qrcode(0, "M");
-  qr.addData(`EYNEK:G:${store}:${g.id}`);
+  const pickUrl = `${location.origin}/remote?store=${encodeURIComponent(store)}&add=${encodeURIComponent(g.id)}`;
+  qr.addData(pickUrl);
   qr.make();
   const win = window.open("", "_blank", "width=420,height=600");
   if (!win) { alert("Brauzer yeni pəncərəni blokladı — icazə verin."); return; }
@@ -170,7 +171,7 @@ function printLabel(g) {
   meta.textContent = [g.price != null ? `${g.price} ${g.currency}` : "", sizesText(g.sizes).replace(/:\d+/g, "")].filter(Boolean).join(" · ");
   const hint = doc.createElement("div");
   hint.className = "hint";
-  hint.textContent = "QR-ı güzgüyə göstər — paltarı üstündə gör";
+  hint.textContent = "Telefonla oxu → Seçdiklərim → güzgü QR";
   label.append(name, meta, hint);
   doc.body.append(label);
   win.focus();

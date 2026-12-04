@@ -1,11 +1,20 @@
 (() => {
   const params = new URLSearchParams(location.search);
   const token = (params.get("pair") || params.get("code") || "").trim();
+  const addId = (params.get("add") || "").trim();
+  let storeId = (params.get("store") || "").trim();
+
   const els = {
     storeName: document.getElementById("storeName"),
     status: document.getElementById("status"),
     timer: document.getElementById("timer"),
     hint: document.getElementById("hint"),
+    picksSection: document.getElementById("picksSection"),
+    picksList: document.getElementById("picksList"),
+    picksEmpty: document.getElementById("picksEmpty"),
+    clearPicks: document.getElementById("clearPicks"),
+    connectBox: document.getElementById("connectBox"),
+    connectText: document.getElementById("connectText"),
     categories: document.getElementById("categories"),
     grid: document.getElementById("grid"),
     empty: document.getElementById("empty"),
@@ -32,6 +41,24 @@
   let toastTimer = 0;
   let busy = false;
   let mirrorPaused = false;
+  let paired = false;
+
+  function pickKey(store) {
+    return `vitrin.picks.${store || "_"}`;
+  }
+
+  function loadPicks(store) {
+    try {
+      const raw = JSON.parse(localStorage.getItem(pickKey(store)) || "[]");
+      return Array.isArray(raw) ? raw.filter((x) => x && x.id) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function savePicks(store, picks) {
+    localStorage.setItem(pickKey(store), JSON.stringify(picks.slice(0, 20)));
+  }
 
   function toast(msg) {
     els.toast.textContent = msg;
@@ -67,11 +94,6 @@
     return (g.sizes || []).map((s) => (typeof s === "string" ? s : s.label)).filter(Boolean);
   }
 
-  function filtered() {
-    if (category === "all") return catalog;
-    return catalog.filter((g) => (g.category || "digər") === category);
-  }
-
   function setSessionUi(active) {
     els.bar.hidden = !active;
     els.shotBtn.disabled = !active || busy;
@@ -82,6 +104,63 @@
     els.buyBtn.disabled = !active || busy || needSize;
     els.buyBtn.textContent = selected ? `Al · ${money(selected)}` : "Al";
     els.pauseBtn.textContent = mirrorPaused ? "Davam et" : "Pauza";
+  }
+
+  function renderPicks() {
+    if (!storeId) {
+      els.picksSection.hidden = true;
+      return;
+    }
+    const picks = loadPicks(storeId);
+    els.picksSection.hidden = false;
+    els.clearPicks.hidden = picks.length === 0;
+    els.picksEmpty.hidden = picks.length > 0;
+    els.picksList.innerHTML = "";
+    for (const g of picks) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "pick" + (selected && selected.id === g.id ? " active" : "");
+      row.innerHTML = `
+        <img src="${g.thumb || g.image || ""}" alt="" />
+        <span class="pick-meta"><b>${g.name || "Məhsul"}</b><small>${money(g)}</small></span>
+        <span class="pick-action">${paired ? "Göstər" : "Seçilib"}</span>`;
+      row.onclick = async () => {
+        selected = catalog.find((x) => x.id === g.id) || g;
+        const sizes = sizeLabels(selected);
+        selectedSize = sizes[0] || "";
+        renderPicks();
+        if (paired) {
+          await pushToMirror(selected);
+        } else {
+          toast("Güzgüdəki QR-ı oxut");
+        }
+      };
+      els.picksList.appendChild(row);
+    }
+    els.connectBox.hidden = paired || picks.length === 0;
+  }
+
+  function addPick(g) {
+    if (!storeId || !g?.id) return;
+    const picks = loadPicks(storeId).filter((x) => x.id !== g.id);
+    picks.unshift({
+      id: g.id,
+      name: g.name,
+      price: g.price,
+      currency: g.currency,
+      thumb: g.thumb,
+      image: g.image,
+      sizes: g.sizes,
+    });
+    savePicks(storeId, picks);
+    selected = g;
+    const sizes = sizeLabels(g);
+    selectedSize = sizes[0] || "";
+  }
+
+  function filtered() {
+    if (category === "all") return catalog;
+    return catalog.filter((g) => (g.category || "digər") === category);
   }
 
   function renderCategories() {
@@ -126,18 +205,19 @@
         [...els.sizes.children].forEach((el) => {
           el.classList.toggle("active", el.textContent === selectedSize);
         });
-        setSessionUi(true);
+        setSessionUi(paired);
       };
       els.sizes.appendChild(b);
     }
+    els.applyBtn.textContent = paired ? "Güzgüdə göstər" : "Seçdiklərimə əlavə et";
     els.detail.hidden = false;
-    els.bar.hidden = true;
+    if (paired) els.bar.hidden = true;
     renderCards();
   }
 
   function closeDetail() {
     els.detail.hidden = true;
-    setSessionUi(!!selected);
+    setSessionUi(paired && !!selected);
   }
 
   function renderCards() {
@@ -162,6 +242,19 @@
   function render() {
     renderCategories();
     renderCards();
+    renderPicks();
+  }
+
+  async function pushToMirror(g) {
+    if (!token || !g) return;
+    await api(`/v1/mirror/pair/${encodeURIComponent(token)}/select`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ garment: g.id, size: selectedSize || null }),
+    });
+    els.barNote.textContent = g.name || "";
+    setSessionUi(true);
+    toast("Güzgüdə göstərilir");
   }
 
   function downloadBlob(blob, filename) {
@@ -198,7 +291,7 @@
     } else {
       els.timer.hidden = true;
     }
-    if (selected) setSessionUi(true);
+    if (paired && selected) setSessionUi(true);
   }
 
   async function showPoseCountdown(seconds = 3) {
@@ -210,7 +303,7 @@
   }
 
   async function requestCapture(kind) {
-    if (!selected || busy) return;
+    if (!selected || busy || !paired) return;
     busy = true;
     setSessionUi(true);
     try {
@@ -219,7 +312,6 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ kind }),
       });
-      // Mirror also counts 3-2-1 on the big screen before capture.
       await showPoseCountdown(3);
       els.barNote.textContent = kind === "video" ? "Video yazılır (~4 san)…" : "Çəkilir…";
       const got = await waitForMedia(kind, kind === "video" ? 22000 : 20000);
@@ -238,7 +330,7 @@
   }
 
   async function sendControl(action) {
-    if (busy) return;
+    if (busy || !paired) return;
     busy = true;
     setSessionUi(true);
     try {
@@ -255,6 +347,7 @@
         els.timer.hidden = true;
         setStatus("Bitdi — yenidən paltar seç", true);
         renderCards();
+        renderPicks();
         toast("Sessiya bitdi");
       } else {
         mirrorPaused = action === "pause" ? true : action === "resume" ? false : mirrorPaused;
@@ -266,7 +359,7 @@
       toast(e.message || "İdarə alınmadı");
     } finally {
       busy = false;
-      setSessionUi(!!selected);
+      setSessionUi(paired && !!selected);
     }
   }
 
@@ -274,22 +367,29 @@
     if (!selected) return;
     els.applyBtn.disabled = true;
     try {
-      await api(`/v1/mirror/pair/${encodeURIComponent(token)}/select`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ garment: selected.id, size: selectedSize || null }),
-      });
-      toast("Güzgüdə göstərilir");
-      setStatus("Qoşulub", true);
-      closeDetail();
-      els.barNote.textContent = selected.name || "";
-      setSessionUi(true);
+      addPick(selected);
+      renderPicks();
+      if (paired) {
+        await pushToMirror(selected);
+        closeDetail();
+      } else {
+        closeDetail();
+        toast("Seçdiklərimə əlavə olundu");
+        setStatus("Güzgü QR gözlənilir", true);
+      }
     } catch (e) {
-      toast(e.message || "Seçim alınmadı");
-      setStatus("Yenidən QR oxut", false);
+      toast(e.message || "Alınmadı");
     } finally {
       els.applyBtn.disabled = false;
     }
+  });
+
+  els.clearPicks.addEventListener("click", () => {
+    if (!storeId) return;
+    savePicks(storeId, []);
+    if (!paired) selected = null;
+    renderPicks();
+    toast("Seçdiklərim təmizləndi");
   });
 
   els.shotBtn.addEventListener("click", () => requestCapture("photo"));
@@ -298,7 +398,7 @@
   els.endBtn.addEventListener("click", () => sendControl("end"));
 
   els.buyBtn.addEventListener("click", async () => {
-    if (!selected || busy) return;
+    if (!selected || busy || !paired) return;
     const sizes = sizeLabels(selected);
     if (sizes.length && !selectedSize) {
       toast("Əvvəl ölçü seçin");
@@ -314,9 +414,7 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ size: selectedSize || null }),
       });
-      const payUrl = order.payUrl || `/pay/${order.id}`;
-      els.barNote.textContent = "Ödənişə keçilir…";
-      location.href = payUrl;
+      location.href = order.payUrl || `/pay/${order.id}`;
     } catch (e) {
       els.barNote.textContent = e.message || "Xəta";
       toast(e.message || "Sifariş alınmadı");
@@ -326,39 +424,93 @@
   });
 
   document.addEventListener("click", (e) => {
-    if (!els.detail.hidden && !els.detail.contains(e.target) && !e.target.closest(".card")) {
+    if (!els.detail.hidden && !els.detail.contains(e.target) && !e.target.closest(".card") && !e.target.closest(".pick")) {
       closeDetail();
     }
   });
 
   async function pollMirror() {
-    if (!token || !selected) return;
+    if (!token || !paired) return;
     try {
       const st = await api(`/v1/mirror/pair/${encodeURIComponent(token)}`);
       syncMirror(st);
-    } catch { /* ignore transient */ }
+    } catch { /* ignore */ }
   }
 
-  async function boot() {
-    if (!token) {
-      setStatus("Kod yoxdur", false);
-      els.hint.textContent = "Güzgüdəki QR kodu oxut.";
+  async function loadCatalogForStore(store) {
+    const data = await api(`/v1/stores/${encodeURIComponent(store)}/garments`);
+    catalog = Array.isArray(data.garments) ? data.garments : [];
+    els.storeName.textContent = data.name || store;
+    return data;
+  }
+
+  async function bootPickOnly() {
+    if (!storeId) {
+      setStatus("Mağaza yoxdur", false);
+      els.hint.textContent = "Paltarın QR-ını və ya güzgüdəki QR-ı oxut.";
       return;
     }
     try {
+      await loadCatalogForStore(storeId);
+      if (addId) {
+        const g = catalog.find((x) => x.id === addId);
+        if (g) {
+          addPick(g);
+          toast(`${g.name} — Seçdiklərimə düşdü`);
+        } else {
+          toast("Bu paltar vitrində tapılmadı");
+        }
+        // Clean add= from URL so refresh doesn't re-toast awkwardly
+        const clean = new URL(location.href);
+        clean.searchParams.delete("add");
+        history.replaceState({}, "", clean.pathname + "?" + clean.searchParams.toString());
+      }
+      setStatus("Seçilib", true);
+      els.hint.textContent = "Seçdiklərim hazırdır. Güzgüyə yaxınlaşıb ekrandakı QR-ı oxut.";
+      els.connectText.textContent = "İndi güzgüyə yaxınlaş və ekrandakı QR-ı oxut — seçdiyin paltar güzgüdə açılacaq.";
+      render();
+      if (!catalog.length) els.empty.hidden = false;
+    } catch (e) {
+      setStatus("Xəta", false);
+      els.hint.textContent = e.message || "Yenidən QR oxut.";
+    }
+  }
+
+  async function bootPaired() {
+    try {
       const data = await api(`/v1/mirror/pair/${encodeURIComponent(token)}`);
+      paired = true;
+      storeId = data.store || storeId;
       catalog = Array.isArray(data.garments) ? data.garments : [];
-      els.storeName.textContent = data.store_name || "Mağaza";
-      setStatus("Qoşulub", true);
+      els.storeName.textContent = data.store_name || storeId || "Mağaza";
+      setStatus("Güzgü qoşulub", true);
+      els.hint.textContent = "Seçdiyin paltar güzgüdə görünür. Şəkil/video çək və ya Al.";
+      els.connectBox.hidden = true;
       syncMirror(data);
+
+      const picks = loadPicks(storeId);
+      if (addId) {
+        const g = catalog.find((x) => x.id === addId);
+        if (g) addPick(g);
+      }
+      const active =
+        (addId && catalog.find((x) => x.id === addId)) ||
+        (picks[0] && (catalog.find((x) => x.id === picks[0].id) || picks[0])) ||
+        null;
+      if (active) {
+        selected = active;
+        selectedSize = sizeLabels(active)[0] || "";
+        await pushToMirror(active);
+      }
       render();
       if (!catalog.length) els.empty.hidden = false;
       setInterval(pollMirror, 1500);
     } catch (e) {
       setStatus("Kod etibarsız", false);
-      els.hint.textContent = e.message || "Yenidən QR oxut.";
+      els.hint.textContent = e.message || "Yenidən güzgü QR oxut.";
     }
   }
 
-  boot();
+  if (token) bootPaired();
+  else bootPickOnly();
 })();
