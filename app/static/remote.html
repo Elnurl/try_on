@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="az">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>VİTRİN — Telefon pult</title>
+  <link rel="icon" href="/static/favicon.svg" />
+  <link rel="stylesheet" href="/static/remote.css" />
+  <script src="/static/remote.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div>
+      <p class="eyebrow">VİTRİN pult</p>
+      <h1 id="storeName">Mağaza</h1>
+    </div>
+    <p class="status" id="status">Qoşulur…</p>
+  </header>
+
+  <p class="hint" id="hint">Paltar seç — güzgüdə açılacaq. Sonra şəkil çəkib telefonuna endirə bilərsən.</p>
+
+  <nav class="chips" id="categories" hidden></nav>
+  <div class="grid" id="grid"></div>
+  <p class="empty" id="empty" hidden>Vitrin boşdur</p>
+
+  <section class="sheet" id="detail" hidden>
+    <img id="detailImg" alt="" />
+    <div class="sheet-body">
+      <h2 id="detailName"></h2>
+      <p class="price" id="detailPrice"></p>
+      <div class="sizes" id="sizes"></div>
+      <button type="button" class="primary" id="applyBtn">Güzgüdə göstər</button>
+    </div>
+  </section>
+
+  <footer class="bar" id="bar" hidden>
+    <button type="button" class="primary" id="shotBtn" disabled>Şəkil çək və endir</button>
+    <p class="bar-note" id="barNote"></p>
+  </footer>
+
+  <div class="toast" id="toast" hidden></div>
+</body>
+</html>

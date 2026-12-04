@@ -17,7 +17,7 @@ load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse  # noqa: E402
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pydantic import BaseModel, Field  # noqa: E402
 from starlette.concurrency import run_in_threadpool  # noqa: E402
@@ -26,6 +26,7 @@ from app.anywear import AnywearError, create_live  # noqa: E402
 from app.auth import caller, require_admin  # noqa: E402
 from app import anywear, ikawn  # noqa: E402
 from app.analytics import log_tryon, store_analytics  # noqa: E402
+from app import pair as mirror_pair  # noqa: E402
 from app.orders import create_order, get_order, mark_paid, public_order, valid_order_id  # noqa: E402
 from app.garments import (  # noqa: E402
     IMAGE_FILES,
@@ -224,6 +225,11 @@ def admin():
 @app.get("/kiosk", include_in_schema=False)
 def mirror():
     return page("kiosk.html")
+
+
+@app.get("/remote", include_in_schema=False)
+def remote_control():
+    return page("remote.html")
 
 
 @app.get("/panel", include_in_schema=False)
@@ -614,6 +620,105 @@ def mirror_usage(body: TryonUsageRequest, who: Caller):
         status="ended",
     )
     return {"ok": True, "id": event["id"]}
+
+
+def _pair_or_404(token: str):
+    p = mirror_pair.get_pair(token)
+    if not p:
+        raise HTTPException(status_code=404, detail="QR vaxtı bitib. Güzgüdə yenisini oxuyun.")
+    return p
+
+
+@app.post("/v1/mirror/pair")
+def mirror_pair_create(who: Caller, request: Request):
+    """Display creates a short-lived QR token for phone remote control."""
+    if who["seller"] is not None:
+        raise HTTPException(status_code=403, detail="Yalnız mağaza açarı ilə.")
+    p = mirror_pair.create_pair(who["store"])
+    public = base_url(request)
+    remote_url = f"{public}/remote?pair={p.token}"
+    return {
+        **mirror_pair.public_state(p),
+        "remote_url": remote_url,
+        "ttl_seconds": mirror_pair.PAIR_TTL_SEC,
+    }
+
+
+@app.get("/v1/mirror/pair/{token}")
+def mirror_pair_get(token: str, request: Request):
+    p = _pair_or_404(token)
+    mirror_pair.touch_phone(token)
+    store_info = get_store(p.store)
+    base = base_url(request)
+    return {
+        **mirror_pair.public_state(p),
+        "store_name": (store_info or {}).get("name") or p.store,
+        "garments": [public_garment(m, base) for m in list_garments(p.store)],
+    }
+
+
+class PairSelectRequest(BaseModel):
+    garment: str
+    size: str | None = None
+
+
+@app.post("/v1/mirror/pair/{token}/select")
+def mirror_pair_select(token: str, body: PairSelectRequest):
+    p = _pair_or_404(token)
+    if not valid_garment_id(body.garment) or not get_garment(p.store, body.garment):
+        raise HTTPException(status_code=404, detail="Geyim tapılmadı.")
+    if body.size:
+        sizes = (get_garment(p.store, body.garment) or {}).get("sizes") or []
+        if sizes and not any(s.get("label") == body.size for s in sizes):
+            raise HTTPException(status_code=422, detail="Bu ölçü yoxdur.")
+    updated = mirror_pair.select_garment(token, body.garment, body.size)
+    return mirror_pair.public_state(updated)
+
+
+@app.post("/v1/mirror/pair/{token}/capture")
+def mirror_pair_capture(token: str):
+    p = mirror_pair.request_capture(token)
+    if not p:
+        raise HTTPException(status_code=404, detail="QR vaxtı bitib. Güzgüdə yenisini oxuyun.")
+    return mirror_pair.public_state(p)
+
+
+@app.get("/v1/mirror/pair/{token}/poll")
+def mirror_pair_poll(token: str, who: Caller):
+    """Mirror display polls for phone commands (select / capture)."""
+    p = _pair_or_404(token)
+    if p.store != who["store"]:
+        raise HTTPException(status_code=403, detail="Bu QR başqa mağazaya aiddir.")
+    return mirror_pair.public_state(p)
+
+
+@app.post("/v1/mirror/pair/{token}/shot")
+async def mirror_pair_shot(token: str, who: Caller, request: Request):
+    """Mirror uploads JPEG bytes after fulfilling a capture request."""
+    p = _pair_or_404(token)
+    if p.store != who["store"]:
+        raise HTTPException(status_code=403, detail="Bu QR başqa mağazaya aiddir.")
+    data = await request.body()
+    if not data or len(data) > 8_000_000:
+        raise HTTPException(status_code=400, detail="Şəkil göndərilmədi.")
+    # Allow data URL from older clients
+    if data[:5] == b"data:":
+        import base64
+
+        try:
+            data = base64.b64decode(data.split(b",", 1)[1])
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=400, detail="Şəkil oxunmadı.") from exc
+    updated = mirror_pair.save_shot(token, data)
+    return mirror_pair.public_state(updated)
+
+
+@app.get("/v1/mirror/pair/{token}/shot.jpg")
+def mirror_pair_shot_download(token: str):
+    jpeg, _at = mirror_pair.take_shot_bytes(token)
+    if not jpeg:
+        raise HTTPException(status_code=404, detail="Şəkil hələ hazır deyil.")
+    return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/v1/admin/analytics", dependencies=[Depends(require_admin)])

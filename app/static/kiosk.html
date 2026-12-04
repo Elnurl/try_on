@@ -26,7 +26,7 @@
       </div>
     </header>
 
-    <aside class="rail">
+    <aside class="rail" id="rail" hidden>
       <div class="rail-head">Paltar seç</div>
       <nav class="chips" id="categories" aria-label="Kateqoriyalar"></nav>
       <div class="rail-list" id="grid"></div>
@@ -35,8 +35,15 @@
     </aside>
 
     <div class="idle" id="idle">
-      <h1>Paltarı seç —<br />üzərində gör</h1>
-      <p>Ekranın qarşısında dur, soldakı vitrindən istədiyin geyimə toxun.</p>
+      <div class="idle-copy">
+        <h1>Paltarı seç —<br />üzərində gör</h1>
+        <p>Telefondakı QR-ı oxu — kataloq telefondadır, güzgüdə geyimi görürsən.</p>
+      </div>
+      <div class="idle-qr" id="pairPanel">
+        <canvas id="pairQr" width="200" height="200" aria-label="Telefon pult QR"></canvas>
+        <p class="idle-qr-title">Telefonla seç</p>
+        <p class="idle-qr-status" id="pairStatus">QR hazırlanır…</p>
+      </div>
     </div>
 
     <div class="loading" id="loading" hidden><span class="spinner"></span><b id="loadingText">Hazırlanır…</b></div>
@@ -57,7 +64,7 @@
       <div class="sizes" id="sizes"></div>
       <p class="fit-note" id="fitNote" hidden></p>
       <button class="buy" id="buy" type="button" disabled>Ölçü seçin</button>
-      <button class="qr-link" id="showQr" type="button">QR etiketi göstər</button>
+      <button class="qr-link" id="showQr" type="button" hidden>QR etiketi göstər</button>
     </section>
 
     <div class="overlay" id="qrSheet" hidden>

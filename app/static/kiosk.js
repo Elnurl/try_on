@@ -393,10 +393,10 @@ function togglePause() {
   renderControls();
 }
 
-function takeShot() {
+function captureFrameBlob() {
   const remote = $("render").classList.contains("on") && $("render").querySelector("video");
   const video = remote || $("cam");
-  if (!video.videoWidth) return;
+  if (!video?.videoWidth) return Promise.resolve(null);
   const canvas = document.createElement("canvas");
   canvas.width = video.videoWidth;
   canvas.height = video.videoHeight;
@@ -404,10 +404,21 @@ function takeShot() {
   ctx.translate(canvas.width, 0);
   ctx.scale(-1, 1);
   ctx.drawImage(video, 0, 0);
-  $("shotImg").src = canvas.toDataURL("image/jpeg", 0.9);
+  return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+}
+
+async function takeShot() {
+  const blob = await captureFrameBlob();
+  if (!blob) return null;
+  const url = URL.createObjectURL(blob);
+  $("shotImg").src = url;
   $("shot").hidden = false;
   clearTimeout(takeShot.timer);
-  takeShot.timer = setTimeout(() => { $("shot").hidden = true; }, 5000);
+  takeShot.timer = setTimeout(() => {
+    $("shot").hidden = true;
+    URL.revokeObjectURL(url);
+  }, 5000);
+  return blob;
 }
 
 setInterval(() => {
@@ -691,6 +702,134 @@ async function openCheckout() {
   }
 }
 
+/* ---------- Remote phone pair (QR attract) ---------- */
+
+const pair = {
+  token: "",
+  remoteUrl: "",
+  expiresAt: 0,
+  seq: 0,
+  pollTimer: 0,
+  creating: false,
+  capturing: false,
+};
+
+function drawPairQr(text) {
+  const canvas = $("pairQr");
+  if (!canvas || !window.qrcode) return;
+  const qr = window.qrcode(0, "M");
+  qr.addData(text);
+  qr.make();
+  const n = qr.getModuleCount();
+  const cell = Math.floor(Math.min(canvas.width, canvas.height) / (n + 2));
+  const offset = Math.floor((canvas.width - n * cell) / 2);
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "#111";
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; c++) {
+      if (qr.isDark(r, c)) ctx.fillRect(offset + c * cell, offset + r * cell, cell, cell);
+    }
+  }
+}
+
+function setPairStatus(text) {
+  if ($("pairStatus")) $("pairStatus").textContent = text;
+}
+
+async function createRemotePair() {
+  if (!auth?.key || pair.creating) return;
+  pair.creating = true;
+  setPairStatus("QR hazırlanır…");
+  try {
+    const data = await api("/v1/mirror/pair", { method: "POST" });
+    pair.token = data.token;
+    pair.remoteUrl = data.remote_url;
+    pair.expiresAt = (data.expires_at || 0) * 1000;
+    pair.seq = data.seq || 0;
+    drawPairQr(data.remote_url);
+    setPairStatus(data.phone_connected ? "Telefon qoşulub" : "QR oxut");
+  } catch (err) {
+    setPairStatus(err.message || "QR alınmadı");
+  } finally {
+    pair.creating = false;
+  }
+}
+
+async function fulfillRemoteCapture() {
+  if (pair.capturing || !pair.token) return;
+  pair.capturing = true;
+  try {
+    const blob = await takeShot();
+    if (!blob) {
+      toast("Şəkil çəkilmədi — kamera hazır deyil.");
+      return;
+    }
+    const res = await fetch(`/v1/mirror/pair/${encodeURIComponent(pair.token)}/shot`, {
+      method: "POST",
+      headers: { "X-API-Key": auth.key, "Content-Type": "image/jpeg" },
+      body: blob,
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.detail || `Xəta ${res.status}`);
+    }
+    toast("Şəkil telefona göndərildi", 2500);
+  } catch (err) {
+    toast(err.message || "Şəkil göndərilmədi", 5000);
+  } finally {
+    pair.capturing = false;
+  }
+}
+
+async function pollRemotePair() {
+  if (!auth?.key) return;
+  if (!pair.token || Date.now() > pair.expiresAt - 15000) {
+    await createRemotePair();
+    return;
+  }
+  try {
+    const st = await api(`/v1/mirror/pair/${encodeURIComponent(pair.token)}/poll`);
+    if (st.phone_connected) setPairStatus("Telefon qoşulub");
+    else if (!$("idle").hidden) setPairStatus("QR oxut");
+    if (st.seq === pair.seq) return;
+    pair.seq = st.seq;
+    if (st.capture_requested) {
+      await fulfillRemoteCapture();
+      return;
+    }
+    if (st.garment_id) {
+      const g = state.garments.find((x) => x.id === st.garment_id);
+      if (!g) { toast("Telefondan gələn paltar tapılmadı."); return; }
+      const sameGarment = state.selected?.id === g.id;
+      const sameSize = !st.size || state.size === st.size;
+      if (sameGarment && sameSize && !state.paused) return;
+      state.lastTouch = Date.now();
+      state.paused = false;
+      if (!sameGarment) select(g);
+      if (st.size) {
+        state.size = st.size;
+        renderSizes();
+      }
+    }
+  } catch (err) {
+    if (err.status === 404) {
+      pair.token = "";
+      await createRemotePair();
+      return;
+    }
+    setPairStatus(err.message || "Bağlantı zəifdir");
+  }
+}
+
+function startRemotePair() {
+  clearInterval(pair.pollTimer);
+  createRemotePair().then(() => {
+    pair.pollTimer = setInterval(() => { pollRemotePair(); }, 1200);
+  });
+}
+
 /* ---------- Boot ---------- */
 
 async function startCamera() {
@@ -786,6 +925,7 @@ async function loadStore() {
   $("brand").title = data.name || "";
   renderCategories();
   renderGrid();
+  startRemotePair();
 }
 
 async function login(store, key) {
