@@ -13,8 +13,9 @@ const threeStub = data(`
   import { Texture } from ${JSON.stringify(threeUrl)};
   export class WebGLRenderer {
     constructor() { globalThis.__watch.renderer = this; }
-    setPixelRatio() {} setSize() {} clearDepth() {}
+    setPixelRatio(value) { this.pixelRatio = value; } setSize() {} clearDepth() {}
     render(scene) {
+      this.renderCalls = (this.renderCalls || 0) + 1;
       if (scene.children[0]?.geometry?.type === "PlaneGeometry") this.backgroundScene = scene;
       this.scene = scene;
     }
@@ -57,7 +58,7 @@ const deferred = () => {
   const promise = new Promise((a, b) => { resolve = a; reject = b; });
   return { promise, resolve, reject };
 };
-async function setup() {
+async function setup({ mobile = false, deviceRatio = 1 } = {}) {
   const state = {
     detections: [makeHand()], calls: 0, closed: 0, stopped: 0,
     videos: [], tracks: [], statuses: [], fail: false,
@@ -74,7 +75,7 @@ async function setup() {
     detectForearm() { return null; }, close() {},
   });
   globalThis.__watch = state;
-  globalThis.devicePixelRatio = 1;
+  globalThis.devicePixelRatio = deviceRatio;
   globalThis.requestAnimationFrame = (callback) => { state.next = callback; return 1; };
   globalThis.cancelAnimationFrame = () => { state.next = null; };
   globalThis.document = Object.assign(new EventTarget(), {
@@ -103,9 +104,11 @@ async function setup() {
   };
   state.getMedia = async (options) => state.makeStream(options.video.facingMode.ideal);
   Object.defineProperty(globalThis, "navigator", {
-    configurable: true, value: { userAgent: "Node test", mediaDevices: { getUserMedia: (options) => state.getMedia(options) } },
+    configurable: true, value: { userAgent: mobile ? "Android test" : "Node test",
+      mediaDevices: { getUserMedia: (options) => state.getMedia(options) } },
   });
   const canvas = Object.assign(new EventTarget(), { clientWidth: 640, clientHeight: 480 });
+  state.canvas = canvas;
   canvas.addEventListener("watch-status", (event) => state.statuses.push(event.detail));
   state.engine = await createWatchTryOn(canvas);
   state.tick = (time, freshVideo = true) => {
@@ -481,6 +484,95 @@ test("processed camera frame, landmarks and real skin mask are presented atomica
     s.engine.stopCamera();
     assert.equal(shader.uniforms.watchSkinEnabled.value, 0, "preview never clips against an old camera mask");
     assert.ok(discarded > 0);
+  } finally { s.engine.dispose(); }
+});
+
+test("unchanged matched camera frames do not repeatedly draw the live model", async () => {
+  const s = await setup();
+  let packet;
+  s.createHands = async () => ({
+    submitFrame() { return true; },
+    takeFrame() { const value = packet; packet = null; return value; },
+    discardFrames() { packet = null; }, close() {},
+  });
+  const deliver = (timestamp) => { packet = {
+    timestamp, hands: [makeHand()],
+    frame: { width: 640, height: 360, close() {} },
+  }; };
+  try {
+    await s.engine.setModel(makeGlb());
+    await s.engine.startCamera();
+    deliver(2000); s.tick(2033);
+    const calls = s.renderer.renderCalls;
+    s.tick(2049, false); s.tick(2066); s.tick(2083);
+    assert.equal(s.renderer.renderCalls, calls, "GPU work must wait for changed presentation content");
+    deliver(2100); s.tick(2133);
+    assert.equal(s.renderer.renderCalls, calls + 2, "one fresh packet draws background and watch once");
+    s.tick(2400);
+    assert.ok(s.renderer.renderCalls > calls + 2, "stalled inference still redraws live camera fallback");
+    s.engine.stopCamera(); s.tick(2433);
+    assert.equal(s.watch().visible, true, "full preview remains usable after gated live rendering");
+  } finally { s.engine.dispose(); }
+});
+
+test("phone live rendering bounds pixel cost and restores full-resolution preview", async () => {
+  const s = await setup({ mobile: true, deviceRatio: 3 });
+  try {
+    await s.engine.setModel(makeGlb());
+    assert.equal(s.renderer.pixelRatio, 2);
+    await s.engine.startCamera();
+    assert.equal(s.renderer.pixelRatio, 1.25);
+    s.canvas.clientWidth = 439; s.canvas.clientHeight = 567;
+    s.tick(2000);
+    assert.equal(s.watch().visible, true);
+    const material = s.watch().children.find((n) => n.type === "Group").children[0].children[0].material;
+    const shader = { uniforms: {}, vertexShader: "", fragmentShader: "" };
+    material.onBeforeCompile(shader);
+    assert.deepEqual(shader.uniforms.watchViewport.value.toArray(), [548, 708],
+      "mask UVs use the integer drawing buffer, not fractional CSS×DPR dimensions");
+    s.engine.stopCamera();
+    assert.equal(s.renderer.pixelRatio, 2);
+    s.tick(2100);
+    assert.equal(s.watch().visible, true);
+  } finally { s.engine.dispose(); }
+});
+
+test("phone LOD swaps rendering geometry only and restores originals before preview/disposal", async () => {
+  const s = await setup({ mobile: true });
+  const segments = 255, positions = new Float32Array((segments + 1) ** 2 * 3);
+  const indices = new Uint16Array(segments * segments * 6);
+  for (let y = 0; y <= segments; y++) for (let x = 0; x <= segments; x++) {
+    const i = (y * (segments + 1) + x) * 3;
+    positions.set([x / segments - .5, y / segments - .5,
+      .08 * Math.sin(x / segments * Math.PI) * Math.cos(y / segments * Math.PI)], i);
+  }
+  let k = 0;
+  for (let y = 0; y < segments; y++) for (let x = 0; x < segments; x++) {
+    const a = y * (segments + 1) + x, b = a + 1, c = a + segments + 1, d = c + 1;
+    indices.set([a, b, d, a, d, c], k); k += 6;
+  }
+  let originalDisposals = 0, liveDisposals = 0;
+  try {
+    const profile = { ...DEFAULT_PROFILE, alignmentVersion: 1, autoFit: false };
+    await s.engine.setModel(prepareGlb(makeGlb({}, { positions, indices }), profile));
+    s.tick(1000);
+    const mesh = s.watch().children.find((n) => n.type === "Group").children[0].children[0];
+    const original = mesh.geometry;
+    original.addEventListener("dispose", () => originalDisposals++);
+    await s.engine.startCamera();
+    const live = mesh.geometry;
+    assert.notEqual(live, original);
+    assert.ok(live.index.count < original.index.count);
+    live.addEventListener("dispose", () => liveDisposals++);
+    s.engine.configure(profile);
+    assert.equal(mesh.geometry, live, "live reconfiguration computes from originals, then reapplies cached LOD");
+    assert.deepEqual(s.engine.getProfile(), profile);
+    assert.equal(originalDisposals, 0);
+    s.engine.stopCamera();
+    assert.equal(mesh.geometry, original);
+    s.engine.dispose();
+    assert.equal(originalDisposals, 1);
+    assert.equal(liveDisposals, 1);
   } finally { s.engine.dispose(); }
 });
 

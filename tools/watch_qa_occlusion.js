@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { createSkinOcclusion } from "/static/watch-vto/skin-occlusion.js?v=27";
+import { createSkinOcclusion } from "/static/watch-vto/skin-occlusion.js?v=28";
 
 // Real framebuffer tests, including WebGL1 (common on mobile GPU fallbacks).
 export function runOcclusionChecks() {
@@ -58,8 +58,28 @@ export function runOcclusionChecks() {
     ]);
     occlusion.setMask(null);
     check("no mask means no invented clipping", [[.35, .3, green], [.5, .5, red]]);
+    renderer.setSize(96, 64, false);
+    occlusion.setView({ x: 1, y: 1 }, false, 96, 64, 600, 0);
+    const buried = new THREE.Mesh(new THREE.PlaneGeometry(.2, .2),
+      new THREE.MeshBasicMaterial({ color: 0xffff00, toneMapped: false }));
+    buried.position.set(.3, 0, .1); // In front of center plane, inside actual front skin.
+    scene.add(buried);
+    occlusion.install(buried);
+    const band = { width: 32, height: 32, data: new Uint8Array(32 * 32) };
+    for (let y = 8; y < 24; y++) band.data.fill(255, y * 32, (y + 1) * 32);
+    occlusion.setMask(band);
+    check("regression: center plane alone incorrectly exposes a buried strap", [[.65, .5, [255, 255, 0]]]);
+    const surface = occlusion.setSurface({
+      position: [0, 0, 0], basis: { x: [0, -1, 0], y: [1, 0, 0], z: [0, 0, 1] },
+      wristMm: 1, unitsPerMm: 1,
+    }, { crop: { x: 1, y: 1 }, mirror: false, planeW: 2, planeH: 2, depthRatio: .65 });
+    check("observed front surface hides buried strap, preserves outward case", [
+      [.65, .5, black], [.5, .5, red], [.8, .1, green],
+    ]);
+    results.push({ name: "surface has actual observed skin sections", passed: surface.usable, glError: 0 });
     report.push({ contextType, results, passed: results.every((r) => r.passed && r.glError === 0) });
     far.geometry.dispose(); far.material.dispose(); near.geometry.dispose(); near.material.dispose();
+    buried.geometry.dispose(); buried.material.dispose();
     occlusion.dispose(); renderer.dispose();
     gl.getExtension("WEBGL_lose_context")?.loseContext();
   }

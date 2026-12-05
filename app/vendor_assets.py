@@ -29,6 +29,11 @@ MODEL_URL = (
 )
 
 FILES = [
+    (
+        STATIC_VENDOR / "meshoptimizer" / "meshopt_simplifier.module.js",
+        "https://unpkg.com/meshoptimizer@0.22.0/meshopt_simplifier.module.js",
+        10_000,
+    ),
     (VENDOR / "vision_bundle.mjs", f"{UNPKG}/vision_bundle.mjs", 50_000),
     (WASM / "vision_wasm_internal.js", f"{UNPKG}/wasm/vision_wasm_internal.js", 50_000),
     (WASM / "vision_wasm_internal.wasm", f"{UNPKG}/wasm/vision_wasm_internal.wasm", 1_000_000),

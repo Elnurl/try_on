@@ -126,6 +126,7 @@ export function measureForearm(mask, width, height, options) {
     center: resultCenter,
     along: finalDirection.map((v) => v / norm),
     width: measuredWidth,
+    widthSlope,
     confidence,
   };
 }

@@ -34,6 +34,8 @@ test("one frame in flight and one unconsumed result: no latency queue", async ()
     assert.equal(packet.frame, bitmap);
     assert.equal(packet.timestamp, 100);
     assert.equal(packet.skin.data[0], 255);
+    assert.ok(packet.timing.captureMs >= 0);
+    assert.ok(packet.timing.roundTripMs >= packet.timing.captureMs);
     assert.equal(c.submitFrame(frame(), 130), true);
   } finally { c.close(); }
 });
@@ -127,6 +129,36 @@ test("worker crash after startup returns a fatal packet instead of hanging silen
   w.dispatchEvent(error);
   assert.equal(c.takeFrame().fatal, true);
   assert.equal(w.terminated, true);
+});
+test("inline auto tracks one hand and switches asynchronously to explicit two-hand selection", async () => {
+  const previous = globalThis.document;
+  const canvas = { width: 0, height: 0, getContext: () => ({ drawImage() {} }) };
+  globalThis.document = { createElement: () => canvas };
+  const counts = [];
+  let detected = 0;
+  const tracker = createInlineTracker({
+    async setOptions({ numHands }) { counts.push(numHands); },
+    detectForVideo() { detected++; return { landmarks: [] }; },
+    close() {},
+  }, null, copySkinMask, closeSegmentation, 2);
+  const video = { videoWidth: 640, videoHeight: 360 };
+  try {
+    assert.equal(tracker.submitFrame(video, 100, { hand: "auto" }), true);
+    const first = tracker.takeFrame();
+    assert.ok(first.timing.totalMs >= first.timing.handMs);
+    assert.deepEqual(counts, []);
+    assert.equal(tracker.submitFrame(video, 133, { hand: "Left" }), false);
+    assert.equal(tracker.takeFrame(), null);
+    await settle();
+    assert.deepEqual(counts, [2]);
+    assert.equal(tracker.submitFrame(video, 166, { hand: "Left" }), true);
+    tracker.takeFrame();
+    assert.equal(detected, 2);
+    assert.equal(tracker.submitFrame(video, 200, { hand: "auto" }), false);
+    await settle();
+    assert.deepEqual(counts, [2, 1]);
+    assert.equal(tracker.submitFrame(video, 233), true);
+  } finally { tracker.close(); globalThis.document = previous; }
 });
 test("body skin is not face skin and follows metadata label order", () => {
   assert.equal(bodySkinIndex(), 2);

@@ -48,3 +48,28 @@ test("missing or ambiguous skin never replaces the pose with a guessed cylinder"
   assert.equal(fitObservedForearm(p, skin(100, 190), view), p);
   assert.equal(fitObservedForearm(null, skin(), view), null);
 });
+test("correcting an oversized wrist also corrects the distance from the wrist joint", () => {
+  const p = pose();
+  p.unitsPerMm = 4;
+  p.wristPosition = [0, 80, 0];
+  p.position = [18, -4, 0];
+  const result = fitObservedForearm(p, skin(), view);
+  assert.ok(result.contour);
+  assert.ok(Math.abs(result.unitsPerMm - 2) < .1);
+  assert.ok(Math.abs(result.position[0]) < 2);
+  assert.ok(Math.abs(result.position[1] - 38) < 2, "anchor follows observed wrist width, not old inflated size");
+});
+test("a folded palm can reuse a recent forearm axis only with a fresh complete skin contour", () => {
+  const previous = { ...pose(), contour: { confidence: 1 } };
+  const folded = {
+    ...pose(), position: [-42, 70, 0], wristPosition: [0, 70, 0],
+    basis: { x: [0, -1, 0], y: [1, 0, 0], z: [0, 0, 1] },
+  };
+  assert.equal(fitObservedForearm(folded, skin(), view), folded);
+  const result = fitObservedForearm(folded, skin(), { ...view, previousPose: previous });
+  assert.ok(result.contour);
+  assert.ok(result.basis.y[1] > .99);
+  assert.ok(Math.abs(result.position[0]) < 2);
+  assert.ok(Math.abs(result.position[1] - 28) < 2);
+  assert.equal(fitObservedForearm(folded, skin(100, 190), { ...view, previousPose: previous }), folded);
+});

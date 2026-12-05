@@ -11,7 +11,7 @@ self.onmessage = async ({ data }) => {
       const [mp, skin, pipeline] = await Promise.all([
         import("/static/vendor/mediapipe/vision_bundle.mjs"),
         import("./skin-mask.js?v=26"),
-        import("./vision-pipeline.js?v=26"),
+        import("./vision-pipeline.js?v=28"),
       ]);
       ({ copySkinMask, closeSegmentation } = skin);
       ({ resultHands } = pipeline);

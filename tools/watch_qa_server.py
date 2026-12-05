@@ -10,10 +10,13 @@ PAGE = r"""<!doctype html><meta charset="utf-8"><title>Watch local regression</t
 <h3>Local frame replay · real inference / WebGL</h3>
 <canvas id="view" width="640" height="480"></canvas><canvas id="mask"></canvas><pre id="result">Loading…</pre>
 <script type="module">
-import {createWatchTryOn} from "/static/watch-vto/watch-engine.js?v=27";
+import {createWatchTryOn} from "/static/watch-vto/watch-engine.js?v=28";
 const canvas=document.querySelector("#view"), output=document.querySelector("#result");
 const source=document.createElement("canvas"), ctx=source.getContext("2d");
 const pattern=new URLSearchParams(location.search).has("pattern");
+if(new URLSearchParams(location.search).has("mobile")){
+  Object.defineProperty(navigator,"userAgentData",{configurable:true,value:{mobile:true}});
+}
 const image=new Image(); image.src="/qa-image"; await image.decode();
 source.width=pattern?1280:image.naturalWidth;source.height=pattern?720:image.naturalHeight;
 function drawSource(){
@@ -30,6 +33,7 @@ window.qa={frames:0,errors:[],warnings:[],pixelChecks:[]};
 window.addEventListener("error",e=>qa.errors.push(e.message));
 canvas.addEventListener("watch-warning",e=>qa.warnings.push(e.detail.message));
 canvas.addEventListener("watch-status",e=>{qa.status=e.detail;});
+canvas.addEventListener("watch-metrics",e=>{qa.metrics=e.detail;});
 canvas.addEventListener("watch-debug-frame",({detail:d})=>{
   qa.frames++;qa.hands=d.hands;qa.contour=d.contour;qa.visible=d.visible;qa.anchor=d.anchor;qa.scale=d.scale;
   if(d.skin){
@@ -83,7 +87,8 @@ class Handler(SimpleHTTPRequestHandler):
         route = self.path.split("?", 1)[0]
         if route == "/qa-diagnostics":
             body = ('<!doctype html><meta charset="utf-8"><title>Local wrist diagnostics</title>'
-                    '<script type="importmap">{"imports":{"three":"/static/vendor/three/build/three.module.js"}}'
+                    '<script type="importmap">{"imports":{"three":"/static/vendor/three/build/three.module.js",'
+                    '"three/addons/":"/static/vendor/three/examples/jsm/"}}'
                     '</script><p>Local-only wrist diagnostics</p>'
                     '<script type="module">import {runOcclusionChecks} from "/qa-occlusion.js";'
                     'window.occlusionReport=runOcclusionChecks();'
@@ -95,8 +100,9 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
-        elif route == "/qa-occlusion.js":
-            body = (Path(__file__).parent / "watch_qa_occlusion.js").read_bytes()
+        elif route in ("/qa-occlusion.js", "/qa-model-checks.js"):
+            script = "watch_qa_occlusion.js" if route == "/qa-occlusion.js" else "watch_qa_model.js"
+            body = (Path(__file__).parent / script).read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "application/javascript")
             self.send_header("Content-Length", str(len(body)))

@@ -1,4 +1,4 @@
-import { createWorkerTracker, createInlineTracker } from "./vision-pipeline.js?v=26";
+import { createWorkerTracker, createInlineTracker } from "./vision-pipeline.js?v=28";
 import { bodySkinIndex, copySkinMask, closeSegmentation, createMaskSource } from "./skin-mask.js?v=26";
 
 // Both paths pair inference with the exact displayed frame.
@@ -7,6 +7,7 @@ const WASM_BASE = "/static/vendor/mediapipe/wasm";
 const MODEL_URL = "/static/vendor/mediapipe/hand_landmarker.task";
 
 export async function createHandTracker() {
+  const delegates = { hand: "", skin: "" };
   try {
     const tracker = await createWorkerTracker();
     // Some browsers support WebGL in a page but not in an OffscreenCanvas
@@ -21,7 +22,7 @@ export async function createHandTracker() {
     mp.HandLandmarker.createFromOptions(vision, {
       baseOptions: { modelAssetPath: MODEL_URL, delegate },
       runningMode: "VIDEO",
-      numHands: 2,
+      numHands: 1,
       minHandDetectionConfidence: 0.5,
       minHandPresenceConfidence: 0.5,
       minTrackingConfidence: 0.5,
@@ -30,8 +31,10 @@ export async function createHandTracker() {
   let landmarker;
   try {
     landmarker = await build("GPU");
+    delegates.hand = "GPU";
   } catch {
     landmarker = await build("CPU");
+    delegates.hand = "CPU";
   }
 
   let segmenter = null;
@@ -42,9 +45,12 @@ export async function createHandTracker() {
       },
       runningMode: "VIDEO", outputCategoryMask: true, outputConfidenceMasks: false,
     });
-    try { segmenter = await buildSkin("GPU"); } catch { segmenter = await buildSkin("CPU"); }
+    try { segmenter = await buildSkin("GPU"); delegates.skin = "GPU"; }
+    catch { segmenter = await buildSkin("CPU"); delegates.skin = "CPU"; }
   } catch { /* No invented cylinder when the real mask is unavailable. */ }
-  return createInlineTracker(landmarker, segmenter, copySkinMask, closeSegmentation,
+  const tracker = createInlineTracker(landmarker, segmenter, copySkinMask, closeSegmentation,
     bodySkinIndex(segmenter?.getLabels()), segmenter ? "" : "Real qol maskası açıla bilmədi.",
     createMaskSource(document.createElement("canvas")));
+  tracker.delegates = delegates;
+  return tracker;
 }

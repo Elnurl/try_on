@@ -72,22 +72,47 @@ inferred/imported default rather than an arbitrary identity rotation.
   most 8 times per second. It is not required for hand-only operation.
 - Time-based position / quaternion / scale filters handle differing FPS.
   Isolated large jumps are rejected; three consistent observations confirm
-  a new pose. A short hand loss can follow a usable skin contour for at most
-  180ms; longer loss hides the watch. Long-gap reacquisition is confirmed
+  a new pose. Without a fresh contour the last pose holds for at most 180ms;
+  fresh skin can bridge a hand dropout for up to 320ms, then the watch hides.
+  Long-gap reacquisition is confirmed
   before resetting smoothing. Automatic selection briefly locks hand identity.
 - A real body-skin segmentation mask and local forearm contour refine width,
-  position and roll. Rear strap fragments overlapping skin are hidden using a
-  wrist-center depth plane; no synthetic cylinder is rendered. The mask is a
-  silhouette, not measured 3D arm depth. RGBA uploads support WebGL1 and WebGL2.
+  position and roll. Contour scale corrections also reposition the attachment
+  relative to the detected wrist joint. A bent palm can retry a recently
+  observed forearm axis only if the current mask supports a complete contour.
+  Intact adjacent forearm sections can bridge the wrist/hand junction.
+- Skin cross-section boundaries and the fitted wrist ellipse estimate the
+  **front** skin surface. A center-plane-only test missed strap fragments
+  buried between that plane and the front skin. The shader now compares
+  against the estimated surface, while leaving genuinely outward case geometry
+  visible. No synthetic cylinder is rendered and no skin pixels are invented.
+  This is still an approximate monocular surface, not measured 3D depth.
+  RGBA mask/depth uploads support WebGL1 and WebGL2.
 - PBR materials retain GLB textures and use a generated room environment.
   Lighting does not reconstruct the real room or cast a shadow on live skin.
+- On phones, a cached live-only LOD targets 125,000 triangles with at most
+  0.002 relative geometric error, using self-hosted Meshopt 0.22.0. All vertex
+  attributes/material groups are preserved together; topology/error constraints
+  may prevent reaching the target. Skinned/morph/instanced or unsupported geometry
+  safely remains original. Preview, fitting, alignment, configuration and export
+  use original geometry/data. Missing simplifier assets retain the original
+  model and expose the status in performance statistics.
 - Inference runs in a bounded worker pipeline where supported, with separate
   GPU hand/skin delegates and native 256px segmentation input. Matching camera
   frames, masks and landmarks are presented together; cold/stalled inference
   shows live video without an old watch. Each camera frame is inferred once.
+  Live matched frames are rendered only when their content changes, so an
+  unchanged PBR watch does not consume GPU cycles between inference packets.
+  Phone live pixel ratio is capped at 1.25, with the original preview resolution
+  restored on exit. Inline automatic tracking uses one hand; explicit hand
+  selection still searches two.
   Camera switches, cancellation, tab
   hiding, video failure and page exit stop streams and release resources.
   Video crop is recomputed if camera dimensions change during phone rotation.
+- The expandable performance panel reports hand/skin delegates and stage
+  timings, capture/round-trip time, rendered FPS and active occlusion mode.
+  Render submission time is not a GPU execution timer; benchmark results from
+  a development computer do not predict a phone's FPS.
 
 Wrist size without calibration is an anatomical estimate. Entering a known
 wrist **width**, not circumference, improves visual scale but does not make
@@ -100,8 +125,8 @@ occlusion, GPU support and performance must also be checked on target phones.
 Node 24 (or Node 22.15+ with `node:module.registerHooks`) is used for tests:
 
 ```powershell
-python -c "from app.vendor_assets import ensure_three; ensure_three()"
-node --test tests/watch-vto.test.mjs tests/watch-engine.test.mjs tests/pose-filter.test.mjs tests/forearm-contour.test.mjs tests/vision-pipeline.test.mjs tests/vision-worker.test.mjs tests/contour-fit.test.mjs
+python -c "from app.vendor_assets import ensure_vendor; ensure_vendor()"
+node --test tests/*.test.mjs
 node tools/inspect_watch_glb.mjs "path/to/watch.glb" auto
 ```
 
@@ -117,6 +142,13 @@ For local real-GPU regressions, run
 Open `http://127.0.0.1:8078/qa-diagnostics` to test rear/near skin clipping,
 mirror and portrait crop mapping on explicit WebGL1/WebGL2 contexts. Results
 are in `window.occlusionReport`; unavailable contexts are explicitly marked.
+The front-surface regression first demonstrates a strap fragment incorrectly
+visible with center-plane clipping, then verifies it is hidden with surface
+clipping while the outward case stays visible.
 `/qa?pattern=1` additionally checks four framebuffer corners while the real
 engine changes camera source dimensions, then benchmarks semantic delegates.
+Add `&mobile=1` to exercise phone live pixel-ratio policy.
+`tools/watch_qa_model.js` also compares full/live rendering of the supplied
+local GLB: actual draw counts, alpha-silhouette overlap, pixel difference,
+material/geometry restoration and clipping with the watch's real PBR shader.
 These synthetic/source-frame checks are not a physical phone/camera test.

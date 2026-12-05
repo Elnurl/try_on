@@ -199,7 +199,7 @@ export function estimateWrist(hand, forearm, {
   const shift = wristMm * unitsPerMm * 0.42 * Math.hypot(basis.y[0], basis.y[1]);
   return {
     position: sub(wrist, mul(along, shift)),
-    basis, unitsPerMm, wristMm, measuredForearm,
+    basis, unitsPerMm, wristMm, measuredForearm, wristPosition: wrist,
   };
 }
 
