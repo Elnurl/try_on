@@ -130,6 +130,32 @@ export function estimateWrist(hand, forearm, {
       basis[axis] = [c * x - s * y, s * x + c * y, z];
     }
   }
+  const measuredForearm = forearm?.world?.length === 2 && forearm.world.every(valid);
+  if (!measuredForearm) {
+    // Palm pitch is wrist articulation, not a measurement of forearm depth.
+    // Using it as the bracelet-hole axis made an extended mobile wrist look
+    // like a camera-facing ring. Infer a screen-plane arm axis and preserve
+    // only the palm's twist around it; use measured elbow depth when available.
+    const across = [along[1], -along[0], 0];
+    const cosine = dot(basis.x, across) + basis.z[2];
+    const sine = basis.x[2] - dot(basis.z, across);
+    const magnitude = Math.hypot(cosine, sine);
+    if (magnitude < 1e-7) return null;
+    const x = add(mul(across, cosine / magnitude), [0, 0, sine / magnitude]);
+    const z = unit(cross(x, along));
+    if (!z) return null;
+    basis.x = x;
+    basis.y = [...along];
+    basis.z = z;
+    // Removing pitch can make a previously edge-on raw normal observable.
+    // Recheck winding now; retaining its old sign caused a one-frame 180°
+    // flip when a bad depth estimate crossed 90° and returned.
+    if (areaQuality > 0.3 && Math.abs(basis.z[2]) > 0.08 && imageDorsalZ * basis.z[2] < 0) {
+      basis.x = mul(basis.x, -1);
+      basis.z = mul(basis.z, -1);
+      normalSign *= -1;
+    }
+  }
   if (continuity) {
     // At an edge-on view the winding cannot distinguish normal branches.
     // Choose the branch nearest the last normal, without preventing a genuine
@@ -142,8 +168,10 @@ export function estimateWrist(hand, forearm, {
     continuity.normalSign = normalSign;
     continuity.normal = [...basis.z];
   }
-  // Estimate metric-to-image scale using several 3D palm distances. A single
-  // projected width collapses when the hand turns edge-on.
+  // Prefer transverse MCP breadth while it is visible: wrist→MCP distances
+  // change their projected length during flexion, and erroneous palm depth
+  // made their median enlarge the watch by >50% on a stationary wrist.
+  // Blend continuously back to several bones when breadth becomes edge-on.
   const candidates = PALM_SEGMENTS.map(([a, b], i) => {
     const wa = xyz(hand.worldLandmarks[a]);
     const wb = xyz(hand.worldLandmarks[b]);
@@ -151,16 +179,19 @@ export function estimateWrist(hand, forearm, {
     const projectedFraction = Math.hypot(wa[0] - wb[0], wa[1] - wb[1]) / distance;
     const imageDistance = length(sub(project(lm[a]), project(lm[b])));
     const referenceMm = anatomy?.lengths[i] || distance * 1000;
-    return { scale: imageDistance / (referenceMm * projectedFraction), weight: projectedFraction ** 2 };
+    return { scale: imageDistance / (referenceMm * projectedFraction), weight: projectedFraction ** 2, segment: i };
   }).filter((v) => Number.isFinite(v.scale) && v.scale > 0 && v.weight > 0.45 ** 2);
   if (!candidates.length) return null;
   candidates.sort((a, b) => a.scale - b.scale);
   const totalWeight = candidates.reduce((s, c) => s + c.weight, 0);
   let cumulative = 0;
-  const unitsPerMm = candidates.find((candidate) => {
+  const medianScale = candidates.find((candidate) => {
     cumulative += candidate.weight;
     return cumulative >= totalWeight / 2;
   }).scale;
+  const breadth = candidates.find((candidate) => candidate.segment === 1);
+  const breadthWeight = breadth ? clamp((Math.sqrt(breadth.weight) - 0.45) / 0.3, 0, 1) : 0;
+  const unitsPerMm = medianScale * (1 - breadthWeight) + (breadth?.scale || medianScale) * breadthWeight;
   // Typical palm breadth is ~1.35× wrist breadth. This is a visual estimate,
   // not a physical wrist measurement; a known wrist width can override it.
   const palmMm = anatomy?.palmMm || length(sub(xyz(hand.worldLandmarks[5]), xyz(hand.worldLandmarks[17]))) * 1000;
@@ -168,7 +199,7 @@ export function estimateWrist(hand, forearm, {
   const shift = wristMm * unitsPerMm * 0.42 * Math.hypot(basis.y[0], basis.y[1]);
   return {
     position: sub(wrist, mul(along, shift)),
-    basis, unitsPerMm, wristMm,
+    basis, unitsPerMm, wristMm, measuredForearm,
   };
 }
 

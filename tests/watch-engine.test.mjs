@@ -149,6 +149,30 @@ test("a failed replacement keeps the old model and camera usable", async () => {
     assert.equal(s.watch().visible, true);
   } finally { s.engine.dispose(); }
 });
+test("fist-related palm-depth errors do not resize or flip the live bracelet", async () => {
+  const s = await setup();
+  try {
+    await s.engine.setModel(makeBraceletGlb());
+    await s.engine.startCamera();
+    for (let frame = 0; frame < 12; frame++) s.tick(2000 + frame * 1000 / 12);
+    const watch = s.watch(), initialPosition = watch.position.clone();
+    const initialScale = watch.scale.clone(), initialRotation = watch.quaternion.clone();
+    let timestamp = 3000;
+    for (const degrees of [20, 40, 60, 75, 88, 90, 100, 120, 88, 60, 0]) {
+      const hand = makeHand(), angle = degrees * Math.PI / 180;
+      hand.worldLandmarks = hand.worldLandmarks.map((p) => ({
+        x: p.x, y: p.y * Math.cos(angle), z: p.y * Math.sin(angle),
+      }));
+      s.detections = [hand];
+      s.tick(timestamp += 1000 / 12);
+      assert.equal(watch.visible, true);
+      assert.equal(s.engine.getStatus().status, "hand");
+      assert.ok(watch.quaternion.angleTo(initialRotation) < 0.01);
+      assert.ok(Math.abs(watch.scale.x / initialScale.x - 1) < 0.02);
+      assert.ok(watch.position.distanceTo(initialPosition) < initialScale.x * 0.02);
+    }
+  } finally { s.engine.dispose(); }
+});
 test("each video frame is inferred once and brief loss holds for at most 180ms", async () => {
   const s = await setup();
   try {
@@ -450,6 +474,10 @@ test("processed camera frame, landmarks and real skin mask are presented atomica
     assert.match(shader.fragmentShader, /watchViewDepth > watchDepth/);
     assert.equal(shader.uniforms.watchSkinEnabled.value, 1);
     assert.equal(shader.uniforms.watchSkin.value.image.data[0], 255);
+    const { RGBAFormat } = await import(threeUrl);
+    assert.equal(shader.uniforms.watchSkin.value.format, RGBAFormat, "mask upload must also work on WebGL1 phones");
+    assert.equal(shader.uniforms.watchSkin.value.image.data.length, 64 * 36 * 4);
+    assert.equal(shader.uniforms.watchSkin.value.image.data[3], 255);
     s.engine.stopCamera();
     assert.equal(shader.uniforms.watchSkinEnabled.value, 0, "preview never clips against an old camera mask");
     assert.ok(discarded > 0);

@@ -10,7 +10,7 @@ PAGE = r"""<!doctype html><meta charset="utf-8"><title>Watch local regression</t
 <h3>Local frame replay · real inference / WebGL</h3>
 <canvas id="view" width="640" height="480"></canvas><canvas id="mask"></canvas><pre id="result">Loading…</pre>
 <script type="module">
-import {createWatchTryOn} from "/static/watch-vto/watch-engine.js?v=26";
+import {createWatchTryOn} from "/static/watch-vto/watch-engine.js?v=27";
 const canvas=document.querySelector("#view"), output=document.querySelector("#result");
 const source=document.createElement("canvas"), ctx=source.getContext("2d");
 const pattern=new URLSearchParams(location.search).has("pattern");
@@ -81,7 +81,28 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         route = self.path.split("?", 1)[0]
-        if route == "/qa":
+        if route == "/qa-diagnostics":
+            body = ('<!doctype html><meta charset="utf-8"><title>Local wrist diagnostics</title>'
+                    '<script type="importmap">{"imports":{"three":"/static/vendor/three/build/three.module.js"}}'
+                    '</script><p>Local-only wrist diagnostics</p>'
+                    '<script type="module">import {runOcclusionChecks} from "/qa-occlusion.js";'
+                    'window.occlusionReport=runOcclusionChecks();'
+                    'const output=document.createElement("pre");'
+                    'output.textContent=JSON.stringify(window.occlusionReport,null,2);'
+                    'document.body.append(output);</script>').encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif route == "/qa-occlusion.js":
+            body = (Path(__file__).parent / "watch_qa_occlusion.js").read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/javascript")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif route == "/qa":
             body = PAGE.encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")

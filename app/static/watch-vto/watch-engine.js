@@ -4,10 +4,10 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { createHandTracker } from "./hand-tracker.js?v=26";
 import { createArmTracker } from "./arm-tracker.js?v=24";
-import { coverTransform, estimateWrist, createAnatomyCalibration } from "./wrist-math.js?v=25";
+import { coverTransform, estimateWrist, createAnatomyCalibration } from "./wrist-math.js?v=27";
 import { DEFAULT_PROFILE, inspectGlb, validateProfile } from "./model-profile.js?v=23";
 import { detectBraceletOpening, inferWatchAlignment } from "./bracelet-fit.js?v=23";
-import { createSkinOcclusion } from "./skin-occlusion.js?v=24";
+import { createSkinOcclusion } from "./skin-occlusion.js?v=27";
 import { fitObservedForearm } from "./contour-fit.js?v=24";
 import { createPoseFilter } from "./pose-filter.js?v=24";
 

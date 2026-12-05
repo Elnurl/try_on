@@ -106,7 +106,7 @@ for (const mirror of [false, true]) {
     near(dot(cross(pose.basis.x, direction), pose.basis.z), 1);
   });
 }
-test("anchor offset foreshortens when the arm points toward the camera", () => {
+test("palm flexion alone does not foreshorten the forearm attachment", () => {
   const hand = makeHand();
   const angle = Math.PI / 3;
   hand.worldLandmarks = hand.worldLandmarks.map((p) => ({
@@ -115,7 +115,53 @@ test("anchor offset foreshortens when the arm points toward the camera", () => {
   hand.landmarks = hand.worldLandmarks.map((p) => ({ x: 0.5 + p.x * 3, y: 0.6 + p.y * 4, z: p.z }));
   const tilted = estimateWrist(hand, null, poseOptions);
   const flat = estimateWrist(makeHand(), null, poseOptions);
-  near((tilted.position[1] + 30) / (flat.position[1] + 30), Math.cos(angle));
+  near(tilted.position[1], flat.position[1]);
+  near(tilted.basis.y[2], 0);
+  assert.ok(tilted.basis.z[2] > 0.99);
+  const forearm = {
+    elbow: { x: 0.5, y: 1, z: 0 }, wrist: hand.landmarks[0],
+    world: [
+      { x: 0, y: 0.2 * Math.cos(angle), z: 0.2 * Math.sin(angle) },
+      { x: 0, y: 0, z: 0 },
+    ],
+  };
+  const measured = estimateWrist(hand, forearm, poseOptions);
+  near((measured.position[1] + 30) / (flat.position[1] + 30), Math.cos(angle));
+  assert.equal(measured.measuredForearm, true);
+});
+test("mobile palm-depth errors cannot expose a camera-facing ring or resize a stationary wrist", () => {
+  for (const left of [false, true]) for (const mirror of [false, true]) {
+    const continuity = {};
+    const baseline = estimateWrist(makeHand(0, left), null, { ...poseOptions, mirror });
+    for (const degrees of [0, 20, 40, 60, 75, 88, 90, 100, 120, 160, 120, 88, 60, 0]) {
+      const hand = makeHand(0, left), angle = degrees * Math.PI / 180;
+      // Same observed wrist and forearm; only the network's palm depth changes.
+      hand.worldLandmarks = hand.worldLandmarks.map((p) => ({
+        x: p.x, y: p.y * Math.cos(angle), z: p.y * Math.sin(angle),
+      }));
+      const result = estimateWrist(hand, null, { ...poseOptions, mirror, continuity });
+      assert.ok(result);
+      near(result.basis.y[2], 0);
+      assert.ok(result.basis.z[2] > 0.99);
+      near(dot(cross(result.basis.x, result.basis.y), result.basis.z), 1);
+      assert.ok(Math.abs(result.unitsPerMm / baseline.unitsPerMm - 1) < 0.02,
+        `palm-depth error ${degrees}° must not enlarge the watch`);
+      assert.ok(Math.hypot(...result.position.map((v, i) => v - baseline.position[i])) <
+        baseline.unitsPerMm * baseline.wristMm * 0.02);
+    }
+  }
+});
+test("closing finger joints does not alter the forearm attachment", () => {
+  const baseline = estimateWrist(makeHand(), null, poseOptions);
+  const hand = makeHand();
+  for (const index of [6, 7, 8, 10, 11, 12, 14, 15, 16, 18, 19, 20]) {
+    hand.landmarks[index] = { x: 0.5, y: 0.55, z: -0.02 };
+    hand.worldLandmarks[index] = { x: 0, y: -0.02, z: -0.03 };
+  }
+  const closed = estimateWrist(hand, null, poseOptions);
+  assert.deepEqual(closed.position, baseline.position);
+  assert.deepEqual(closed.basis, baseline.basis);
+  near(closed.unitsPerMm, baseline.unitsPerMm);
 });
 test("degenerate or missing world landmarks do not generate transforms", () => {
   assert.equal(wristBasis([], "Right"), null);

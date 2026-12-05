@@ -1,4 +1,4 @@
-import { createWatchTryOn } from "./watch-engine.js?v=26";
+import { createWatchTryOn } from "./watch-engine.js?v=27";
 import { DEFAULT_PROFILE, inspectGlb, prepareGlb, validateProfile, resolveModelProfile } from "./model-profile.js?v=23";
 
 const $ = (id) => document.getElementById(id);

@@ -42,18 +42,23 @@ inferred/imported default rather than an arbitrary identity rotation.
 ## Tracking and rendering
 
 - Image landmarks control the screen anchor; metric hand-world landmarks
-  supply the 3D dorsal frame and a weak-perspective scale estimate.
-- Screen roll is aligned to the visible wrist/forearm direction while retaining
-  the world frame's out-of-plane tilt. Local corrections saved for the exact
-  file override its embedded profile on subsequent loads in that browser.
+  supply wrist twist and a weak-perspective scale estimate.
+- Screen roll follows the visible wrist/forearm direction. Without a measured
+  elbow/world axis, hand-only tracking assumes a screen-plane forearm: palm
+  flexion is not forearm pitch. This prevents a noisy or bent palm from exposing
+  a camera-facing bracelet ring, but cannot recover true camera-facing arm
+  tilt. Optional elbow tracking supplies that depth when visible and matched.
+  Local corrections saved for the exact file override its embedded profile
+  on subsequent loads in that browser.
 - An unambiguous projected palm triangle disambiguates front/back when the
   world frame has the opposite normal sign. This works for palm-up and dorsal
   views, including mirrored cameras; edge-on frames retain their 3D estimate.
-- Several palm segments avoid relying on a width that collapses edge-on.
+- Transverse MCP breadth takes priority for scale when visible; a continuous
+  blend to several palm segments handles breadth becoming edge-on.
   Camera background and landmarks share the same cover-crop and mirror math.
 - Palm-bone lengths are calibrated over the first 12 valid frames per hand and
-  held fixed for that camera session. A weighted median across segments rejects
-  scale outliers while still allowing distance-to-camera changes.
+  held fixed for that camera session. The fallback weighted median across
+  segments rejects scale outliers while allowing distance-to-camera changes.
 - On model/orientation changes, a planar mesh section plus axial ray checks
   locate a supported empty strap
   opening, independently of dial/crown bounding-box bias. Solid or unsupported
@@ -66,14 +71,21 @@ inferred/imported default rather than an arbitrary identity rotation.
 - An optional pose tracker matches a forearm by wrist proximity and runs at
   most 8 times per second. It is not required for hand-only operation.
 - Time-based position / quaternion / scale filters handle differing FPS.
-  A short loss holds the last pose for at most 180ms; longer loss hides it.
-  Reacquisition resets the filter. Automatic selection briefly locks hand
-  identity so the watch does not immediately transfer to the other wrist.
-- An elliptical depth-only cylinder hides the far side of the strap. It is an
-  approximation, not measured arm depth or a hand segmentation mask.
+  Isolated large jumps are rejected; three consistent observations confirm
+  a new pose. A short hand loss can follow a usable skin contour for at most
+  180ms; longer loss hides the watch. Long-gap reacquisition is confirmed
+  before resetting smoothing. Automatic selection briefly locks hand identity.
+- A real body-skin segmentation mask and local forearm contour refine width,
+  position and roll. Rear strap fragments overlapping skin are hidden using a
+  wrist-center depth plane; no synthetic cylinder is rendered. The mask is a
+  silhouette, not measured 3D arm depth. RGBA uploads support WebGL1 and WebGL2.
 - PBR materials retain GLB textures and use a generated room environment.
   Lighting does not reconstruct the real room or cast a shadow on live skin.
-- Each camera frame is inferred once. Camera switches, cancellation, tab
+- Inference runs in a bounded worker pipeline where supported, with separate
+  GPU hand/skin delegates and native 256px segmentation input. Matching camera
+  frames, masks and landmarks are presented together; cold/stalled inference
+  shows live video without an old watch. Each camera frame is inferred once.
+  Camera switches, cancellation, tab
   hiding, video failure and page exit stop streams and release resources.
   Video crop is recomputed if camera dimensions change during phone rotation.
 
@@ -89,7 +101,7 @@ Node 24 (or Node 22.15+ with `node:module.registerHooks`) is used for tests:
 
 ```powershell
 python -c "from app.vendor_assets import ensure_three; ensure_three()"
-node --test tests/watch-vto.test.mjs tests/watch-engine.test.mjs
+node --test tests/watch-vto.test.mjs tests/watch-engine.test.mjs tests/pose-filter.test.mjs tests/forearm-contour.test.mjs tests/vision-pipeline.test.mjs tests/vision-worker.test.mjs tests/contour-fit.test.mjs
 node tools/inspect_watch_glb.mjs "path/to/watch.glb" auto
 ```
 
@@ -99,3 +111,12 @@ camera boundaries stubbed. They do **not** certify visual quality or real
 MediaPipe performance on a phone.
 The optional asset diagnostic loads only local geometry (textures omitted), then
 checks the inferred strap opening and outward case. It does not upload the file.
+
+For local real-GPU regressions, run
+`python tools/watch_qa_server.py --image "path/to/frame.png" --model "path/to/watch.glb"`.
+Open `http://127.0.0.1:8078/qa-diagnostics` to test rear/near skin clipping,
+mirror and portrait crop mapping on explicit WebGL1/WebGL2 contexts. Results
+are in `window.occlusionReport`; unavailable contexts are explicitly marked.
+`/qa?pattern=1` additionally checks four framebuffer corners while the real
+engine changes camera source dimensions, then benchmarks semantic delegates.
+These synthetic/source-frame checks are not a physical phone/camera test.

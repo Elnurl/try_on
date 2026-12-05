@@ -3,7 +3,9 @@ import * as THREE from "three";
 // RGB skin silhouette determines *where* to occlude. Wrist-center depth only
 // separates near/far strap surfaces; it is not a measured 3D skin surface.
 export function createSkinOcclusion() {
-  let texture = new THREE.DataTexture(new Uint8Array([0]), 1, 1, THREE.RedFormat);
+  // RED uploads require WebGL2. RGBA also works on mobile/WebGL1 renderers;
+  // an unsupported RED upload silently left every rear strap fragment visible.
+  let texture = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat);
   const uniforms = {
     watchSkin: { value: texture }, watchSkinEnabled: { value: 0 },
     watchCrop: { value: new THREE.Vector2(1, 1) },
@@ -50,12 +52,18 @@ if (watchSkinEnabled > 0.5 && watchViewDepth > watchDepth + watchDepthMargin) {
       if (!mask) return;
       if (texture.image.width !== mask.width || texture.image.height !== mask.height) {
         texture.dispose();
-        texture = new THREE.DataTexture(mask.data, mask.width, mask.height, THREE.RedFormat);
+        texture = new THREE.DataTexture(new Uint8Array(mask.width * mask.height * 4),
+          mask.width, mask.height, THREE.RGBAFormat);
         texture.minFilter = texture.magFilter = THREE.LinearFilter;
         texture.flipY = false; // Raw rows and shader UV both use source top-left.
         texture.unpackAlignment = 1;
         uniforms.watchSkin.value = texture;
-      } else texture.image.data = mask.data;
+      }
+      const pixels = texture.image.data;
+      for (let i = 0; i < mask.data.length; i++) {
+        pixels[i * 4] = mask.data[i];
+        pixels[i * 4 + 3] = 255;
+      }
       texture.needsUpdate = true;
     },
     setView(crop, mirror, width, height, depth, margin) {
