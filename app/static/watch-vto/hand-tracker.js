@@ -1,5 +1,6 @@
 /**
- * MediaPipe Hand Landmarker — image + world landmarks.
+ * MediaPipe Hand Landmarker — self-hosted.
+ * detectVideo / detectImage → { landmarks, handedness } | null
  */
 const MODULE = "/static/vendor/mediapipe/vision_bundle.mjs";
 const WASM_BASE = "/static/vendor/mediapipe/wasm";
@@ -15,15 +16,11 @@ function withTimeout(promise, ms) {
 function toHand(result) {
   const landmarks = result && result.landmarks && result.landmarks[0];
   if (!landmarks) return null;
-  const worldLandmarks =
-    (result.worldLandmarks && result.worldLandmarks[0]) ||
-    (result.world_landmarks && result.world_landmarks[0]) ||
-    null;
   const handedness =
     (result.handednesses && result.handednesses[0] && result.handednesses[0][0] && result.handednesses[0][0].categoryName) ||
     (result.handedness && result.handedness[0] && result.handedness[0][0] && result.handedness[0][0].categoryName) ||
     "Right";
-  return { landmarks, worldLandmarks, handedness };
+  return { landmarks, handedness };
 }
 
 export async function createHandTracker() {
@@ -35,9 +32,9 @@ export async function createHandTracker() {
       baseOptions: { modelAssetPath: MODEL_URL, delegate },
       runningMode: "IMAGE",
       numHands: 1,
-      minHandDetectionConfidence: 0.45,
-      minHandPresenceConfidence: 0.45,
-      minTrackingConfidence: 0.45,
+      minHandDetectionConfidence: 0.5,
+      minHandPresenceConfidence: 0.5,
+      minTrackingConfidence: 0.5,
     });
 
   let landmarker;
