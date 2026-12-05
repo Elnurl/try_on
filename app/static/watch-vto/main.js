@@ -1,4 +1,4 @@
-import { createWatchTryOn } from "./watch-engine.js?v=21";
+import { createWatchTryOn } from "./watch-engine.js?v=22";
 
 const $ = (id) => document.getElementById(id);
 const statusEl = $("status");
@@ -15,7 +15,6 @@ const labels = {
   hand: "bilək + dirsək",
   "hand-approx": "bilək (dirsək təxmini)",
   "pose-fallback": "əl kənarda — dirsək/bilək ilə davam",
-  "edge-hold": "yan görünüş — fırlanma sabit",
   hold: "izləmə zəif — poza saxlanır",
   "no-hand": "əlini kadrda tut",
 };
@@ -28,7 +27,7 @@ function onStatus(detail) {
   const live = detail.mode === "live";
   calibPanel.style.opacity = live ? "1" : "0.45";
 
-  const trackingOk = ["hand", "hand-approx", "pose-fallback", "edge-hold", "hold"].includes(s);
+  const trackingOk = ["hand", "hand-approx", "pose-fallback", "hold"].includes(s);
   if (!live) {
     hintEl.hidden = false;
     if (s === "model-ready") hintEl.textContent = "Kameranı aç — biləyi kadrın ortasında tut.";

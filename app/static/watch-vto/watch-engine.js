@@ -1,20 +1,19 @@
 /**
  * Watch VTO — live camera (MediaPipe Hand + Pose + Three.js).
  *
- * Y (hole)  = Pose elbow→wrist when available (stable arm axis)
- * Z (dial)  = Hand dorsal normal — NEVER forced toward camera
- * Hold      = last good pose 250ms; Pose-only position if Hand lost
- * Edge-on   = freeze quaternion when dorsal ≈ perpendicular to view
+ * Position  = image landmarks (video alignment)
+ * Rotation  = worldLandmarks (true 3D roll when the arm turns)
+ * Y (hole)  = Pose/Hand forearm axis in world space
+ * Z (dial)  = Hand dorsal — not forced toward camera
+ * Hold      = 250ms last pose; Pose fallback if Hand lost
  */
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { createHandTracker } from "./hand-tracker.js?v=4";
-import { createArmTracker } from "./arm-tracker.js?v=5";
+import { createHandTracker } from "./hand-tracker.js?v=6";
+import { createArmTracker } from "./arm-tracker.js?v=6";
 
 const LM = { wrist: 0, thumbMcp: 2, indexMcp: 5, middleMcp: 9, pinkyMcp: 17 };
 const HOLD_MS = 250;
-/** |back·view| below this → side view; keep last quat */
-const EDGE_DOT = 0.28;
 
 function smooth(a, b, t) {
   return a + (b - a) * t;
@@ -74,12 +73,12 @@ export async function createWatchTryOn(canvas) {
   let lastGoodAt = 0;
   let lastPose = null;
   let lastBack = new THREE.Vector3(0, 0, 1);
-  let freezeQuat = false;
 
   const calib = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, scale: 1 };
   const smoothPos = new THREE.Vector3();
   const smoothQuat = new THREE.Quaternion();
   const smoothRadius = { v: 30 };
+  const _qTmp = new THREE.Quaternion();
 
   const _elbow = new THREE.Vector3();
   const _wrist = new THREE.Vector3();
@@ -100,8 +99,6 @@ export async function createWatchTryOn(canvas) {
   const _tmp2 = new THREE.Vector3();
   const _offset = new THREE.Vector3();
   const _com = new THREE.Vector3();
-  /** View direction from scene toward camera (+Z in our setup). */
-  const _view = new THREE.Vector3(0, 0, 1);
 
   function emit(extra = {}) {
     canvas.dispatchEvent(
@@ -130,12 +127,19 @@ export async function createWatchTryOn(canvas) {
     return { planeH, planeW: planeH * cam.aspect };
   }
 
-  function lmToWorld(lm, out) {
+  /** Image landmark → screen plane (xy) + relative depth (z). */
+  function lmToCam(lm, out) {
     const { planeH, planeW } = planeSize();
-    const x = (mirror ? 1 - lm.x : lm.x) * viewW;
-    const y = lm.y * viewH;
-    out.set((x / viewW - 0.5) * planeW, (0.5 - y / viewH) * planeH, 0);
+    const u = mirror ? 1 - lm.x : lm.x;
+    out.set((u - 0.5) * planeW, (0.5 - lm.y) * planeH, -(lm.z || 0) * planeW * 0.55);
     return out;
+  }
+
+  /** MediaPipe worldLandmark → right-handed Three vector. */
+  function worldToV(p, out) {
+    if (!p) return out.set(0, 0, 0);
+    const x = mirror ? -p.x : p.x;
+    return out.set(x, -p.y, -p.z);
   }
 
   function clearBackground() {
@@ -161,96 +165,142 @@ export async function createWatchTryOn(canvas) {
   }
 
   /**
-   * @param handLm MediaPipe hand landmarks or null (Pose-only fallback)
-   * @param forearm {elbow,wrist} from Pose
-   * @param handedness "Left"|"Right"
+   * Rotation from world (or image+z); position from image plane.
+   * @param hand full hand result {landmarks, worldLandmarks, handedness} | null
+   * @param forearm Pose forearm | null
    */
-  function fitWristFrame(handLm, forearm, handedness) {
-    const hasHand = !!(handLm && handLm[LM.wrist]);
+  function fitWristFrame(hand, forearm) {
+    const img = hand && hand.landmarks;
+    const wlm = hand && hand.worldLandmarks;
+    const handedness = (hand && hand.handedness) || lastHandedness;
+    const hasHand = !!(img && img[LM.wrist]);
     const hasPose = !!(forearm && forearm.elbow && forearm.wrist);
-
     if (!hasHand && !hasPose) return null;
 
+    const useWorld = !!(wlm && wlm[LM.wrist]);
+
+    // --- Screen position (always image) ---
     if (hasHand) {
-      lmToWorld(handLm[LM.wrist], _wrist);
-      lmToWorld(handLm[LM.indexMcp], _index);
-      lmToWorld(handLm[LM.pinkyMcp], _pinky);
-      lmToWorld(handLm[LM.middleMcp], _middle);
-      if (handLm[LM.thumbMcp]) lmToWorld(handLm[LM.thumbMcp], _thumb);
-      else _thumb.copy(_index);
+      lmToCam(img[LM.wrist], _wrist);
+      lmToCam(img[LM.indexMcp], _index);
+      lmToCam(img[LM.pinkyMcp], _pinky);
+      lmToCam(img[LM.middleMcp], _middle);
+    } else {
+      lmToCam(forearm.wrist, _wrist);
+      lmToCam(forearm.elbow, _elbow);
     }
 
-    // --- +Y: prefer Pose elbow → wrist (toward hand along arm) ---
-    if (hasPose) {
-      lmToWorld(forearm.elbow, _elbow);
-      lmToWorld(forearm.wrist, _tmp);
-      if (hasHand) _wrist.lerp(_tmp, 0.2);
-      else _wrist.copy(_tmp);
-      _y.copy(_wrist).sub(_elbow);
+    // --- Orientation vectors: prefer worldLandmarks for smooth arm roll ---
+    if (useWorld) {
+      worldToV(wlm[LM.wrist], _tmp);
+      worldToV(wlm[LM.indexMcp], _index);
+      worldToV(wlm[LM.pinkyMcp], _pinky);
+      worldToV(wlm[LM.middleMcp], _middle);
+      if (wlm[LM.thumbMcp]) worldToV(wlm[LM.thumbMcp], _thumb);
+      else _thumb.copy(_index);
+
+      if (forearm && forearm.elbowWorld && forearm.wristWorld) {
+        worldToV(forearm.elbowWorld, _elbow);
+        worldToV(forearm.wristWorld, _tmp2);
+        _y.copy(_tmp2).sub(_elbow);
+      } else {
+        _y.copy(_middle).sub(_tmp); // wrist→middle in world = toward hand
+      }
+    } else if (hasHand) {
+      if (hasPose) {
+        lmToCam(forearm.elbow, _elbow);
+        lmToCam(forearm.wrist, _tmp2);
+        _y.copy(_tmp2).sub(_elbow);
+      } else {
+        _y.copy(_middle).sub(_wrist);
+      }
+      if (img[LM.thumbMcp]) lmToCam(img[LM.thumbMcp], _thumb);
+      else _thumb.copy(_index);
     } else {
-      // Hand-only fallback: middle → wrist is toward elbow; flip to elbow→hand
-      _y.copy(_middle).sub(_wrist);
+      lmToCam(forearm.elbow, _elbow);
+      lmToCam(forearm.wrist, _tmp2);
+      _y.copy(_tmp2).sub(_elbow);
     }
-    if (_y.lengthSq() < 1e-8) return null;
+
+    if (_y.lengthSq() < 1e-10) return null;
     _y.normalize();
 
-    // --- +Z dorsal from Hand only (never force toward camera) ---
+    // Dorsal from index/pinky (same space as Y)
     let backOk = false;
-    if (hasHand) {
-      _tmp.copy(_index).sub(_wrist);
-      _tmp2.copy(_pinky).sub(_wrist);
-      _z.crossVectors(_tmp, _tmp2);
-      if (_z.lengthSq() > 1e-6) {
+    if (hasHand || useWorld) {
+      const origin = useWorld ? _tmp : _wrist;
+      if (useWorld) {
+        // _index/_pinky already world; origin = world wrist in _tmp
+        _offset.copy(_index).sub(origin);
+        _tmp2.copy(_pinky).sub(origin);
+      } else {
+        _offset.copy(_index).sub(_wrist);
+        _tmp2.copy(_pinky).sub(_wrist);
+      }
+      _z.crossVectors(_offset, _tmp2);
+      if (_z.lengthSq() > 1e-10) {
         _z.normalize();
-        const isRight = String(handedness || "Right").toLowerCase().startsWith("r");
-        // Chirality only — do NOT flip to face the camera (that broke palm-up).
+        const isRight = String(handedness).toLowerCase().startsWith("r");
         if (!isRight) _z.negate();
         _z.addScaledVector(_y, -_z.dot(_y));
-        if (_z.lengthSq() > 1e-6) {
+        if (_z.lengthSq() > 1e-10) {
           _z.normalize();
           lastBack.copy(_z);
           backOk = true;
         }
       }
     }
-
     if (!backOk) {
-      if (lastBack.lengthSq() < 0.25) return null;
+      if (lastBack.lengthSq() < 0.2) return null;
       _z.copy(lastBack);
       _z.addScaledVector(_y, -_z.dot(_y));
-      if (_z.lengthSq() < 1e-6) return null;
+      if (_z.lengthSq() < 1e-10) return null;
       _z.normalize();
     }
 
     _x.crossVectors(_y, _z);
-    if (_x.lengthSq() < 1e-6) return null;
+    if (_x.lengthSq() < 1e-10) return null;
     _x.normalize();
-    if (mirror) _x.negate();
     _z.crossVectors(_x, _y).normalize();
-
-    // Side-on: dorsal nearly ⟂ view → freeze rotation updates
-    const edgeOn = Math.abs(_z.dot(_view)) < EDGE_DOT;
-    freezeQuat = edgeOn && !!lastPose;
 
     _m.makeBasis(_x, _y, _z);
     _q.setFromRotationMatrix(_m);
-    if (freezeQuat && lastPose) _q.copy(lastPose.quat);
 
+    // Screen-space metrics (do NOT mix world Y into image position — that caused slide/jitter)
     let span;
     let radius;
+    const screenForearm = _offset; // reuse
     if (hasHand) {
+      lmToCam(img[LM.wrist], _wrist);
+      lmToCam(img[LM.indexMcp], _index);
+      lmToCam(img[LM.pinkyMcp], _pinky);
+      lmToCam(img[LM.middleMcp], _middle);
       span = _index.distanceTo(_pinky);
       radius = Math.max(6, span * 0.2);
-    } else if (lastPose) {
-      span = lastPose.span;
-      radius = lastPose.radius;
+      if (hasPose) {
+        lmToCam(forearm.elbow, _elbow);
+        lmToCam(forearm.wrist, _tmp2);
+        screenForearm.copy(_tmp2).sub(_elbow);
+      } else {
+        screenForearm.copy(_middle).sub(_wrist);
+      }
     } else {
-      span = _elbow.distanceTo(_wrist) * 0.35;
-      radius = Math.max(6, span * 0.55);
+      lmToCam(forearm.wrist, _wrist);
+      lmToCam(forearm.elbow, _elbow);
+      screenForearm.copy(_wrist).sub(_elbow);
+      if (lastPose) {
+        span = lastPose.span;
+        radius = lastPose.radius;
+      } else {
+        span = _elbow.distanceTo(_wrist) * 0.35;
+        radius = Math.max(6, span * 0.55);
+      }
     }
+    if (screenForearm.lengthSq() < 1e-8) screenForearm.copy(_y);
+    else screenForearm.normalize();
 
-    // Crease: from wrist toward elbow = opposite elbow→wrist
-    const pos = _wrist.clone().addScaledVector(_y, -span * 0.32);
+    // Crease toward elbow = opposite of elbow→wrist on screen
+    const pos = _wrist.clone().addScaledVector(screenForearm, -span * 0.3);
 
     return {
       pos,
@@ -260,7 +310,6 @@ export async function createWatchTryOn(canvas) {
       x: _x.clone(),
       y: _y.clone(),
       z: _z.clone(),
-      edgeOn,
       poseOnly: !hasHand,
       backZ: _z.z,
     };
@@ -286,13 +335,31 @@ export async function createWatchTryOn(canvas) {
 
   function place(pose, holding) {
     const p = applyCalib(pose);
-    const a = holding ? 0.12 : hasSmooth ? 0.38 : 1;
+    // Quaternion double-cover: pick the closer hemisphere to avoid 360° snaps
+    if (hasSmooth && smoothQuat.dot(p.quat) < 0) {
+      p.quat.x *= -1;
+      p.quat.y *= -1;
+      p.quat.z *= -1;
+      p.quat.w *= -1;
+    }
+    // Reject insane rotation jumps (noise) — keep previous quat
+    if (hasSmooth && !holding) {
+      _qTmp.copy(smoothQuat).invert().multiply(p.quat);
+      const ang = 2 * Math.acos(THREE.MathUtils.clamp(Math.abs(_qTmp.w), 0, 1));
+      if (ang > 0.85) {
+        // >~50° in one frame → keep previous orientation, still update position
+        p.quat.copy(smoothQuat);
+      }
+    }
+
+    const posA = holding ? 0.14 : hasSmooth ? 0.42 : 1;
+    const rotA = holding ? 0.1 : hasSmooth ? 0.28 : 1; // slower rot = less jitter when turning
     if (hasSmooth || holding) {
-      smoothPos.x = smooth(smoothPos.x, p.pos.x, a);
-      smoothPos.y = smooth(smoothPos.y, p.pos.y, a);
-      smoothPos.z = smooth(smoothPos.z, p.pos.z, a);
-      if (!pose.edgeOn || !hasSmooth) smoothQuat.slerp(p.quat, a);
-      smoothRadius.v = smooth(smoothRadius.v, p.radius, a);
+      smoothPos.x = smooth(smoothPos.x, p.pos.x, posA);
+      smoothPos.y = smooth(smoothPos.y, p.pos.y, posA);
+      smoothPos.z = smooth(smoothPos.z, p.pos.z, posA);
+      smoothQuat.slerp(p.quat, rotA);
+      smoothRadius.v = smooth(smoothRadius.v, p.radius, posA);
     } else {
       smoothPos.copy(p.pos);
       smoothQuat.copy(p.quat);
@@ -541,10 +608,9 @@ export async function createWatchTryOn(canvas) {
     let pose = null;
     if (watch) {
       if (hand && hand.landmarks) {
-        pose = fitWristFrame(hand.landmarks, forearm, lastHandedness);
+        pose = fitWristFrame(hand, forearm);
       } else if (forearm) {
-        // Hand lost at frame edge — Pose wrist/elbow still usable
-        pose = fitWristFrame(null, forearm, lastHandedness);
+        pose = fitWristFrame(null, forearm);
       }
 
       if (pose) {
@@ -552,14 +618,13 @@ export async function createWatchTryOn(canvas) {
         lastGoodAt = now;
         place(pose, false);
         if (pose.poseOnly) setStatus("pose-fallback", { backZ: pose.backZ });
-        else if (pose.edgeOn) setStatus("edge-hold", { backZ: pose.backZ });
         else setStatus(forearm ? "hand" : "hand-approx", { backZ: pose.backZ });
       } else if (lastPose && now - lastGoodAt < HOLD_MS) {
         place(lastPose, true);
         setStatus("hold");
       } else {
         hideWatch();
-        if (["hand", "hand-approx", "tracking", "hold", "pose-fallback", "edge-hold"].includes(status)) {
+        if (["hand", "hand-approx", "tracking", "hold", "pose-fallback"].includes(status)) {
           setStatus("no-hand");
         }
       }
