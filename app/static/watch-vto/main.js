@@ -1,4 +1,4 @@
-import { createWatchTryOn } from "./watch-engine.js?v=12";
+import { createWatchTryOn } from "./watch-engine.js?v=21";
 
 const $ = (id) => document.getElementById(id);
 const statusEl = $("status");
@@ -14,7 +14,10 @@ const labels = {
   tracking: "canlı izləmə",
   hand: "bilək + dirsək",
   "hand-approx": "bilək (dirsək təxmini)",
-  "no-hand": "əl görünmür — biləyi kameraya tut",
+  "pose-fallback": "əl kənarda — dirsək/bilək ilə davam",
+  "edge-hold": "yan görünüş — fırlanma sabit",
+  hold: "izləmə zəif — poza saxlanır",
+  "no-hand": "əlini kadrda tut",
 };
 
 const engine = await createWatchTryOn($("view"));
@@ -24,10 +27,16 @@ function onStatus(detail) {
   statusEl.textContent = labels[s] || s;
   const live = detail.mode === "live";
   calibPanel.style.opacity = live ? "1" : "0.45";
-  hintEl.hidden = live && (s === "hand" || s === "hand-approx");
-  if (s === "model-ready") {
+
+  const trackingOk = ["hand", "hand-approx", "pose-fallback", "edge-hold", "hold"].includes(s);
+  if (!live) {
     hintEl.hidden = false;
-    hintEl.textContent = "Kameranı aç — saat canlı biləyə oturacaq.";
+    if (s === "model-ready") hintEl.textContent = "Kameranı aç — biləyi kadrın ortasında tut.";
+  } else if (s === "no-hand") {
+    hintEl.hidden = false;
+    hintEl.textContent = "Əlini kadrda tut — kənara çıxanda izləmə itir.";
+  } else {
+    hintEl.hidden = trackingOk;
   }
 }
 
@@ -46,7 +55,7 @@ $("file").addEventListener("change", async () => {
     await engine.setModel(f);
     enableCam(true);
     hintEl.hidden = false;
-    hintEl.textContent = "Kameranı aç — saat canlı biləyə oturacaq.";
+    hintEl.textContent = "Kameranı aç — biləyi kadrın ortasında tut.";
   } catch (err) {
     statusEl.textContent = "model: " + (err.message || err);
   }

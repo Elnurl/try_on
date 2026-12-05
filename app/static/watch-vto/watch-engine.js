@@ -1,18 +1,20 @@
 /**
- * Watch VTO — live camera only (no stock arm photo).
+ * Watch VTO — live camera (MediaPipe Hand + Pose + Three.js).
  *
- * Pipeline:
- *  1) Normalize GLB: pivot center, hole → +Y, dial → +Z, unit outer diameter.
- *  2) Arm frame from landmarks: forearmDir (+Y), backDir (+Z), sideDir (+X).
- *  3) Place at wrist − forearmDir * offset; scale to wrist radius.
- *  4) Depth-only occluder hides the back of the band.
+ * Y (hole)  = Pose elbow→wrist when available (stable arm axis)
+ * Z (dial)  = Hand dorsal normal — NEVER forced toward camera
+ * Hold      = last good pose 250ms; Pose-only position if Hand lost
+ * Edge-on   = freeze quaternion when dorsal ≈ perpendicular to view
  */
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { createHandTracker } from "./hand-tracker.js?v=4";
-import { createArmTracker } from "./arm-tracker.js?v=4";
+import { createArmTracker } from "./arm-tracker.js?v=5";
 
 const LM = { wrist: 0, thumbMcp: 2, indexMcp: 5, middleMcp: 9, pinkyMcp: 17 };
+const HOLD_MS = 250;
+/** |back·view| below this → side view; keep last quat */
+const EDGE_DOT = 0.28;
 
 function smooth(a, b, t) {
   return a + (b - a) * t;
@@ -27,11 +29,7 @@ export async function createWatchTryOn(canvas) {
   const cam = new THREE.PerspectiveCamera(45, 1, 1, 5000);
   cam.position.z = 600;
 
-  const bgMat = new THREE.MeshBasicMaterial({
-    color: 0x2a2a2a,
-    depthTest: false,
-    depthWrite: false,
-  });
+  const bgMat = new THREE.MeshBasicMaterial({ color: 0x2a2a2a, depthTest: false, depthWrite: false });
   const bg = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), bgMat);
   bg.frustumCulled = false;
   const bgCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -67,22 +65,18 @@ export async function createWatchTryOn(canvas) {
   let viewW = 640;
   let viewH = 480;
   let running = false;
-  let mode = "idle"; // idle | live
+  let mode = "idle";
   let mirror = false;
   let status = "idle";
   let holeRadius = 0.36;
   let hasSmooth = false;
+  let lastHandedness = "Right";
+  let lastGoodAt = 0;
+  let lastPose = null;
+  let lastBack = new THREE.Vector3(0, 0, 1);
+  let freezeQuat = false;
 
-  const calib = {
-    x: 0,
-    y: 0,
-    z: 0,
-    yaw: 0,
-    pitch: 0,
-    roll: 0,
-    scale: 1,
-  };
-
+  const calib = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, scale: 1 };
   const smoothPos = new THREE.Vector3();
   const smoothQuat = new THREE.Quaternion();
   const smoothRadius = { v: 30 };
@@ -106,10 +100,20 @@ export async function createWatchTryOn(canvas) {
   const _tmp2 = new THREE.Vector3();
   const _offset = new THREE.Vector3();
   const _com = new THREE.Vector3();
+  /** View direction from scene toward camera (+Z in our setup). */
+  const _view = new THREE.Vector3(0, 0, 1);
 
-  function setStatus(s) {
+  function emit(extra = {}) {
+    canvas.dispatchEvent(
+      new CustomEvent("watch-status", {
+        detail: { status, mode, calib: { ...calib }, ...extra },
+      }),
+    );
+  }
+
+  function setStatus(s, extra) {
     status = s;
-    canvas.dispatchEvent(new CustomEvent("watch-status", { detail: { status: s, mode, calib: { ...calib } } }));
+    emit(extra);
   }
 
   function resize(w, h) {
@@ -156,41 +160,66 @@ export async function createWatchTryOn(canvas) {
     bgMat.needsUpdate = true;
   }
 
-  function fitWristFrame(handLm, forearm) {
-    lmToWorld(handLm[LM.wrist], _wrist);
-    lmToWorld(handLm[LM.indexMcp], _index);
-    lmToWorld(handLm[LM.pinkyMcp], _pinky);
-    lmToWorld(handLm[LM.middleMcp], _middle);
-    if (handLm[LM.thumbMcp]) lmToWorld(handLm[LM.thumbMcp], _thumb);
-    else _thumb.copy(_index);
+  /**
+   * @param handLm MediaPipe hand landmarks or null (Pose-only fallback)
+   * @param forearm {elbow,wrist} from Pose
+   * @param handedness "Left"|"Right"
+   */
+  function fitWristFrame(handLm, forearm, handedness) {
+    const hasHand = !!(handLm && handLm[LM.wrist]);
+    const hasPose = !!(forearm && forearm.elbow && forearm.wrist);
 
-    if (forearm) {
+    if (!hasHand && !hasPose) return null;
+
+    if (hasHand) {
+      lmToWorld(handLm[LM.wrist], _wrist);
+      lmToWorld(handLm[LM.indexMcp], _index);
+      lmToWorld(handLm[LM.pinkyMcp], _pinky);
+      lmToWorld(handLm[LM.middleMcp], _middle);
+      if (handLm[LM.thumbMcp]) lmToWorld(handLm[LM.thumbMcp], _thumb);
+      else _thumb.copy(_index);
+    }
+
+    // --- +Y: prefer Pose elbow → wrist (toward hand along arm) ---
+    if (hasPose) {
       lmToWorld(forearm.elbow, _elbow);
       lmToWorld(forearm.wrist, _tmp);
-      _wrist.lerp(_tmp, 0.12);
+      if (hasHand) _wrist.lerp(_tmp, 0.2);
+      else _wrist.copy(_tmp);
       _y.copy(_wrist).sub(_elbow);
     } else {
+      // Hand-only fallback: middle → wrist is toward elbow; flip to elbow→hand
       _y.copy(_middle).sub(_wrist);
     }
     if (_y.lengthSq() < 1e-8) return null;
     _y.normalize();
 
-    _tmp.copy(_index).sub(_wrist);
-    _tmp2.copy(_pinky).sub(_wrist);
-    _z.crossVectors(_tmp, _tmp2);
-    if (_z.lengthSq() < 1e-6) _z.crossVectors(_y, _tmp.set(0, 0, 1));
-    if (_z.lengthSq() < 1e-6) return null;
-    _z.normalize();
-    _z.addScaledVector(_y, -_z.dot(_y));
-    if (_z.lengthSq() < 1e-6) return null;
-    _z.normalize();
+    // --- +Z dorsal from Hand only (never force toward camera) ---
+    let backOk = false;
+    if (hasHand) {
+      _tmp.copy(_index).sub(_wrist);
+      _tmp2.copy(_pinky).sub(_wrist);
+      _z.crossVectors(_tmp, _tmp2);
+      if (_z.lengthSq() > 1e-6) {
+        _z.normalize();
+        const isRight = String(handedness || "Right").toLowerCase().startsWith("r");
+        // Chirality only — do NOT flip to face the camera (that broke palm-up).
+        if (!isRight) _z.negate();
+        _z.addScaledVector(_y, -_z.dot(_y));
+        if (_z.lengthSq() > 1e-6) {
+          _z.normalize();
+          lastBack.copy(_z);
+          backOk = true;
+        }
+      }
+    }
 
-    _tmp.copy(_thumb).sub(_wrist);
-    _tmp.addScaledVector(_y, -_tmp.dot(_y));
-    if (_tmp.lengthSq() > 1e-6) {
-      _tmp.normalize();
-      _tmp2.crossVectors(_y, _tmp);
-      if (_tmp2.lengthSq() > 1e-6 && _z.dot(_tmp2) < 0) _z.negate();
+    if (!backOk) {
+      if (lastBack.lengthSq() < 0.25) return null;
+      _z.copy(lastBack);
+      _z.addScaledVector(_y, -_z.dot(_y));
+      if (_z.lengthSq() < 1e-6) return null;
+      _z.normalize();
     }
 
     _x.crossVectors(_y, _z);
@@ -199,11 +228,28 @@ export async function createWatchTryOn(canvas) {
     if (mirror) _x.negate();
     _z.crossVectors(_x, _y).normalize();
 
+    // Side-on: dorsal nearly ⟂ view → freeze rotation updates
+    const edgeOn = Math.abs(_z.dot(_view)) < EDGE_DOT;
+    freezeQuat = edgeOn && !!lastPose;
+
     _m.makeBasis(_x, _y, _z);
     _q.setFromRotationMatrix(_m);
+    if (freezeQuat && lastPose) _q.copy(lastPose.quat);
 
-    const span = _index.distanceTo(_pinky);
-    const radius = Math.max(6, span * 0.2);
+    let span;
+    let radius;
+    if (hasHand) {
+      span = _index.distanceTo(_pinky);
+      radius = Math.max(6, span * 0.2);
+    } else if (lastPose) {
+      span = lastPose.span;
+      radius = lastPose.radius;
+    } else {
+      span = _elbow.distanceTo(_wrist) * 0.35;
+      radius = Math.max(6, span * 0.55);
+    }
+
+    // Crease: from wrist toward elbow = opposite elbow→wrist
     const pos = _wrist.clone().addScaledVector(_y, -span * 0.32);
 
     return {
@@ -214,16 +260,14 @@ export async function createWatchTryOn(canvas) {
       x: _x.clone(),
       y: _y.clone(),
       z: _z.clone(),
+      edgeOn,
+      poseOnly: !hasHand,
+      backZ: _z.z,
     };
   }
 
   function applyCalib(pose) {
-    _offset
-      .set(0, 0, 0)
-      .addScaledVector(pose.x, calib.x)
-      .addScaledVector(pose.y, calib.y)
-      .addScaledVector(pose.z, calib.z);
-
+    _offset.set(0, 0, 0).addScaledVector(pose.x, calib.x).addScaledVector(pose.y, calib.y).addScaledVector(pose.z, calib.z);
     const pos = pose.pos.clone().add(_offset);
     const quat = pose.quat.clone();
     _eul.setFromEuler(
@@ -235,20 +279,19 @@ export async function createWatchTryOn(canvas) {
       ),
     );
     quat.multiply(_eul);
-
     const radius = pose.radius * calib.scale;
     const scale = radius / Math.max(holeRadius, 0.15);
     return { pos, quat, radius, scale, span: pose.span };
   }
 
-  function place(pose) {
+  function place(pose, holding) {
     const p = applyCalib(pose);
-    if (hasSmooth) {
-      const a = 0.38;
+    const a = holding ? 0.12 : hasSmooth ? 0.38 : 1;
+    if (hasSmooth || holding) {
       smoothPos.x = smooth(smoothPos.x, p.pos.x, a);
       smoothPos.y = smooth(smoothPos.y, p.pos.y, a);
       smoothPos.z = smooth(smoothPos.z, p.pos.z, a);
-      smoothQuat.slerp(p.quat, a);
+      if (!pose.edgeOn || !hasSmooth) smoothQuat.slerp(p.quat, a);
       smoothRadius.v = smooth(smoothRadius.v, p.radius, a);
     } else {
       smoothPos.copy(p.pos);
@@ -270,6 +313,11 @@ export async function createWatchTryOn(canvas) {
       watch.scale.setScalar(p.scale);
       watch.visible = true;
     }
+  }
+
+  function hideWatch() {
+    if (watch) watch.visible = false;
+    occluder.visible = false;
   }
 
   function recenterModel(model) {
@@ -295,14 +343,13 @@ export async function createWatchTryOn(canvas) {
       if (!obj.isMesh || !obj.geometry) return;
       const pos = obj.geometry.attributes.position;
       if (!pos) return;
-      const v = _tmp;
-      for (let i = 0; i < pos.count; i += Math.max(1, Math.floor(pos.count / 400))) {
-        v.fromBufferAttribute(pos, i).applyMatrix4(obj.matrixWorld);
-        out.add(v);
+      for (let i = 0; i < pos.count; i += Math.max(1, (pos.count / 400) | 0)) {
+        _tmp.fromBufferAttribute(pos, i).applyMatrix4(obj.matrixWorld);
+        out.add(_tmp);
         n++;
       }
     });
-    if (n > 0) out.multiplyScalar(1 / n);
+    if (n) out.multiplyScalar(1 / n);
     return out;
   }
 
@@ -312,7 +359,6 @@ export async function createWatchTryOn(canvas) {
     model.position.set(0, 0, 0);
     recenterModel(model);
     const s0 = bboxSize(model).clone();
-
     let bestAxis = 1;
     let bestScore = -Infinity;
     for (let axis = 0; axis < 3; axis++) {
@@ -329,11 +375,9 @@ export async function createWatchTryOn(canvas) {
         bestAxis = axis;
       }
     }
-
     if (bestAxis === 0) model.rotation.z = -Math.PI / 2;
     else if (bestAxis === 2) model.rotation.x = Math.PI / 2;
     recenterModel(model);
-
     meshCom(model, _com);
     {
       const yaw = Math.atan2(_com.x, _com.z);
@@ -347,13 +391,11 @@ export async function createWatchTryOn(canvas) {
       model.rotation.y += Math.PI;
       recenterModel(model);
     }
-
     const s1 = bboxSize(model);
     const diam = Math.max(s1.x, s1.z, 1e-6);
     model.scale.multiplyScalar(1 / diam);
     recenterModel(model);
     const s2 = bboxSize(model);
-
     const outerR = Math.max(s2.x, s2.z) * 0.5;
     const wall = Math.max(0.04, Math.min(s2.x, s2.z) * 0.28);
     holeRadius = THREE.MathUtils.clamp(outerR - wall, 0.22, 0.44);
@@ -396,14 +438,13 @@ export async function createWatchTryOn(canvas) {
     const model = gltf.scene;
     normalizeWatchModel(model);
     model.traverse((n) => {
-      if (n.isMesh) {
-        n.renderOrder = 2;
-        const mats = Array.isArray(n.material) ? n.material : [n.material];
-        for (const m of mats) {
-          if (!m) continue;
-          m.depthTest = true;
-          m.depthWrite = true;
-        }
+      if (!n.isMesh) return;
+      n.renderOrder = 2;
+      const mats = Array.isArray(n.material) ? n.material : [n.material];
+      for (const m of mats) {
+        if (!m) continue;
+        m.depthTest = true;
+        m.depthWrite = true;
       }
     });
     watch = new THREE.Group();
@@ -418,17 +459,17 @@ export async function createWatchTryOn(canvas) {
 
   function nudge(key, delta) {
     if (key in calib) calib[key] += delta;
-    canvas.dispatchEvent(new CustomEvent("watch-status", { detail: { status, mode, calib: { ...calib } } }));
+    emit();
   }
 
   function setCalibValue(key, value) {
     if (key in calib) calib[key] = value;
-    canvas.dispatchEvent(new CustomEvent("watch-status", { detail: { status, mode, calib: { ...calib } } }));
+    emit();
   }
 
   function resetCalib() {
     Object.assign(calib, { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, scale: 1 });
-    canvas.dispatchEvent(new CustomEvent("watch-status", { detail: { status, mode, calib: { ...calib } } }));
+    emit();
   }
 
   async function startCamera({ facingMode = "environment" } = {}) {
@@ -454,6 +495,8 @@ export async function createWatchTryOn(canvas) {
     setBackgroundFromVideo(video);
     mode = "live";
     hasSmooth = false;
+    lastPose = null;
+    lastGoodAt = 0;
     running = true;
     setStatus("tracking");
     loop();
@@ -466,8 +509,7 @@ export async function createWatchTryOn(canvas) {
       video.srcObject.getTracks().forEach((t) => t.stop());
       video.srcObject = null;
     }
-    if (watch) watch.visible = false;
-    occluder.visible = false;
+    hideWatch();
     clearBackground();
     setStatus(watch ? "model-ready" : "idle");
     renderOnce();
@@ -483,25 +525,44 @@ export async function createWatchTryOn(canvas) {
     let hand = null;
     let forearm = null;
     try {
-      if (handTracker && video && video.readyState >= 2) {
+      if (video && video.readyState >= 2) {
         const t = performance.now();
-        hand = await handTracker.detectVideo(video, t);
-        if (hand && armTracker) forearm = armTracker.detectForearm(video, t + 0.01, hand.handedness);
+        if (handTracker) hand = await handTracker.detectVideo(video, t);
+        if (hand) lastHandedness = hand.handedness || lastHandedness;
+        if (armTracker) {
+          forearm = armTracker.detectForearm(video, t + 0.01, hand ? hand.handedness : lastHandedness);
+        }
       }
     } catch {
       hand = null;
     }
 
-    if (hand && watch) {
-      const pose = fitWristFrame(hand.landmarks, forearm);
-      if (pose) {
-        place(pose);
-        setStatus(forearm ? "hand" : "hand-approx");
+    const now = performance.now();
+    let pose = null;
+    if (watch) {
+      if (hand && hand.landmarks) {
+        pose = fitWristFrame(hand.landmarks, forearm, lastHandedness);
+      } else if (forearm) {
+        // Hand lost at frame edge — Pose wrist/elbow still usable
+        pose = fitWristFrame(null, forearm, lastHandedness);
       }
-    } else {
-      if (watch) watch.visible = false;
-      occluder.visible = false;
-      if (status === "hand" || status === "hand-approx" || status === "tracking") setStatus("no-hand");
+
+      if (pose) {
+        lastPose = pose;
+        lastGoodAt = now;
+        place(pose, false);
+        if (pose.poseOnly) setStatus("pose-fallback", { backZ: pose.backZ });
+        else if (pose.edgeOn) setStatus("edge-hold", { backZ: pose.backZ });
+        else setStatus(forearm ? "hand" : "hand-approx", { backZ: pose.backZ });
+      } else if (lastPose && now - lastGoodAt < HOLD_MS) {
+        place(lastPose, true);
+        setStatus("hold");
+      } else {
+        hideWatch();
+        if (["hand", "hand-approx", "tracking", "hold", "pose-fallback", "edge-hold"].includes(status)) {
+          setStatus("no-hand");
+        }
+      }
     }
 
     renderOnce();
