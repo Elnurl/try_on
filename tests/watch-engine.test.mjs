@@ -494,3 +494,75 @@ test("short hand loss follows observed arm motion instead of pinning the watch i
     assert.equal(s.watch().visible, false, "an uncertain orientation is not held indefinitely");
   } finally { s.engine.dispose(); }
 });
+
+test("processed-frame size changes replace GPU texture storage instead of shrinking video into a corner", async () => {
+  const s = await setup();
+  let packet;
+  s.createHands = async () => ({
+    submitFrame() { return true; }, takeFrame() { const value = packet; packet = null; return value; },
+    discardFrames() { packet = null; }, close() {},
+  });
+  const deliver = (timestamp, width, height) => {
+    packet = { timestamp, hands: [], frame: { width, height, close() {} } };
+    s.tick(timestamp + 10);
+  };
+  const texture = () => s.renderer.backgroundScene.children[0].material.map;
+  try {
+    await s.engine.setModel(makeGlb()); await s.engine.startCamera(); s.tick(2000);
+    const original = texture();
+    let originalDisposed = false;
+    original.addEventListener("dispose", () => { originalDisposed = true; });
+    deliver(2033, 640, 360);
+    const processed = texture();
+    assert.notEqual(processed, original, "WebGL allocation must match the new canvas size");
+    assert.equal(originalDisposed, false, "live preview remains available during inference stalls");
+    assert.deepEqual([processed.image.width, processed.image.height], [640, 360]);
+    deliver(2066, 640, 360);
+    assert.equal(texture(), processed, "stable dimensions reuse the same allocation");
+    let processedDisposed = false;
+    processed.addEventListener("dispose", () => { processedDisposed = true; });
+    deliver(2100, 360, 640);
+    assert.notEqual(texture(), processed, "phone rotation also replaces the allocation");
+    assert.equal(processedDisposed, true);
+    near(texture().repeat.x, 1);
+    near(texture().repeat.y, 0.421875);
+    s.engine.stopCamera();
+    assert.equal(originalDisposed, true);
+  } finally { s.engine.dispose(); }
+});
+
+test("GPU warmup and stalled inference never freeze the live camera preview", async () => {
+  const s = await setup();
+  let packet;
+  s.createHands = async () => ({
+    submitFrame() { return true; }, takeFrame() { const value = packet; packet = null; return value; },
+    discardFrames() { packet = null; }, close() {},
+  });
+  const texture = () => s.renderer.backgroundScene.children[0].material.map;
+  const result = (timestamp, totalMs) => {
+    let closed = false;
+    packet = { timestamp, hands: [makeHand()], timing: { totalMs },
+      frame: { width: 640, height: 360, close() { closed = true; } } };
+    return () => closed;
+  };
+  try {
+    await s.engine.setModel(makeGlb()); await s.engine.startCamera(); s.tick(2000);
+    const live = texture();
+    assert.equal(live.isVideoTexture, true);
+    const coldClosed = result(2000, 1600);
+    s.tick(3600);
+    assert.equal(texture(), live, "do not replace live video with a stale warmup frame");
+    assert.equal(coldClosed(), true);
+    assert.equal(s.watch().visible, false);
+    result(3630, 30); s.tick(3670);
+    const matched = texture();
+    assert.equal(matched.isCanvasTexture, true);
+    assert.equal(s.watch().visible, true);
+    s.tick(3950);
+    assert.equal(texture(), live, "keep camera moving when inference stops returning frames");
+    assert.equal(s.watch().visible, false, "never float an old pose over unmatched live video");
+    result(4020, 30); s.tick(4050);
+    assert.equal(texture(), matched);
+    assert.equal(s.watch().visible, true);
+  } finally { s.engine.dispose(); }
+});

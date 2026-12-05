@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { createHandTracker } from "./hand-tracker.js?v=24";
+import { createHandTracker } from "./hand-tracker.js?v=26";
 import { createArmTracker } from "./arm-tracker.js?v=24";
 import { coverTransform, estimateWrist, createAnatomyCalibration } from "./wrist-math.js?v=25";
 import { DEFAULT_PROFILE, inspectGlb, validateProfile } from "./model-profile.js?v=23";
@@ -78,6 +78,7 @@ export async function createWatchTryOn(canvas) {
   let opening = null, openingKey = "";
   const anatomyByHand = new Map();
   let video = null, videoTexture = null, mirror = false, presented = null, presentationContext = null;
+  let liveTexture = null, presentationTexture = null;
   let videoSize = "";
   let hands = null, handsPromise = null, arm = null, armPromise = null;
   let cameraGeneration = 0, modelGeneration = 0, raf = 0;
@@ -107,8 +108,9 @@ export async function createWatchTryOn(canvas) {
     return { planeW: h * width / height, planeH: h };
   }
   function crop() {
-    return coverTransform(presented?.width || video?.videoWidth || width,
-      presented?.height || video?.videoHeight || height, width, height);
+    const processed = presented && videoTexture === presentationTexture;
+    return coverTransform((processed && presented.width) || video?.videoWidth || width,
+      (processed && presented.height) || video?.videoHeight || height, width, height);
   }
   function updateVideoCrop() {
     if (!videoTexture) return;
@@ -253,7 +255,9 @@ export async function createWatchTryOn(canvas) {
       video.srcObject = null;
       video = null;
     }
-    videoTexture?.dispose();
+    liveTexture?.dispose();
+    presentationTexture?.dispose();
+    liveTexture = presentationTexture = null;
     videoTexture = null;
     presented = null;
     presentationContext = null;
@@ -338,8 +342,11 @@ export async function createWatchTryOn(canvas) {
         presented.width = Math.max(1, video.videoWidth);
         presented.height = Math.max(1, video.videoHeight);
         presentationContext = presented.getContext("2d", { alpha: false });
-        videoTexture = new THREE.CanvasTexture(presented);
-      } else videoTexture = new THREE.VideoTexture(video);
+      }
+      // Keep camera preview live while GPU shaders/models warm up. A matched
+      // presentation texture is allocated only after a usable result arrives.
+      liveTexture = new THREE.VideoTexture(video);
+      videoTexture = liveTexture;
       videoTexture.colorSpace = THREE.SRGBColorSpace;
       bgMaterial.map = videoTexture;
       bgMaterial.color.set(0xffffff);
@@ -510,21 +517,50 @@ export async function createWatchTryOn(canvas) {
     if (mode === "live" && hands?.takeFrame) {
       const packet = hands.takeFrame();
       if (packet) {
-        if (packet.frame) {
-          presented.width = packet.frame.width;
-          presented.height = packet.frame.height;
+        const stale = packet.timing?.totalMs > 500;
+        if (packet.frame && !stale) {
+          if (!presentationTexture || presented.width !== packet.frame.width || presented.height !== packet.frame.height) {
+            // WebGL texture storage is immutable after upload. Reusing the
+            // original camera-sized allocation painted the smaller worker frame
+            // into one quarter of it. Replace the texture when dimensions change.
+            presentationTexture?.dispose();
+            presented.width = packet.frame.width;
+            presented.height = packet.frame.height;
+            presentationTexture = new THREE.CanvasTexture(presented);
+            presentationTexture.colorSpace = THREE.SRGBColorSpace;
+          }
+          if (videoTexture !== presentationTexture) {
+            videoTexture = presentationTexture;
+            bgMaterial.map = videoTexture;
+            bgMaterial.needsUpdate = true;
+            lastMetrics = now;
+            frames = 0;
+          }
           presentationContext.drawImage(packet.frame, 0, 0);
           packet.frame.close?.();
           videoTexture.needsUpdate = true;
           updateVideoCrop();
         }
-        processFrame(now, packet);
+        if (stale) {
+          packet.frame?.close?.();
+          setStatus("tracking", "İzləmə hazırlanır… Kamera canlıdır.");
+        } else processFrame(now, packet);
       }
+    }
+    if (mode === "live" && hands?.submitFrame && videoTexture !== liveTexture &&
+        now - lastPacketAt > 250) {
+      videoTexture = liveTexture;
+      bgMaterial.map = liveTexture;
+      bgMaterial.needsUpdate = true;
+      watch.visible = false;
+      skinOcclusion.setMask(null);
+      updateVideoCrop();
+      setStatus("tracking", "İzləmə gözlənilir… Kamera canlıdır.");
     }
     if (mode === "live" && video?.readyState >= 2 && video.currentTime !== lastVideoTime) {
       if (hands.submitFrame) {
         if (hands.submitFrame(video, Math.max(now, lastTimestamp + 0.01),
-          { useForearm: options.useForearm })) lastVideoTime = video.currentTime;
+          { useForearm: options.useForearm, hand: options.hand })) lastVideoTime = video.currentTime;
       } else {
         lastVideoTime = video.currentTime;
         processFrame(now);
@@ -542,6 +578,9 @@ export async function createWatchTryOn(canvas) {
     renderer.clearDepth();
     renderer.render(scene, camera);
     renderer.autoClear = true;
+    if (options.debugFrames) emit("watch-render-frame", {
+      frameWidth: presented?.width, frameHeight: presented?.height,
+    });
   }
   function setOptions(value) {
     const changedHand = value.hand !== undefined && value.hand !== options.hand;

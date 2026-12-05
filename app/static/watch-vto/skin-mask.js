@@ -28,3 +28,17 @@ export function closeSegmentation(result) {
     result.confidenceMasks?.forEach((mask) => mask.close());
   }
 }
+
+// The network is 256px. Do not upscale its output/readback to the full video
+// resolution on every frame; normalized source coordinates stay unchanged.
+export function createMaskSource(canvas) {
+  const context = canvas.getContext("2d", { alpha: false });
+  return (source) => {
+    const width = source.videoWidth || source.width, height = source.videoHeight || source.height;
+    const factor = Math.min(1, 256 / Math.max(width, height));
+    const w = Math.max(1, Math.round(width * factor)), h = Math.max(1, Math.round(height * factor));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    context.drawImage(source, 0, 0, w, h);
+    return canvas;
+  };
+}

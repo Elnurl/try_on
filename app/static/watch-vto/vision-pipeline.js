@@ -20,7 +20,7 @@ export function createFrameClient(worker, capture) {
         }
         try {
           worker.postMessage({ type: "frame", id, generation: epoch, timestamp, frame,
-            useForearm: !!options.useForearm }, [frame]);
+            useForearm: !!options.useForearm, hand: options.hand || "auto" }, [frame]);
         } catch (error) {
           frame.close?.();
           throw error;
@@ -61,6 +61,7 @@ export function createFrameClient(worker, capture) {
     if (data.type === "ready") {
       clearTimeout(timeout);
       client.warning = data.warning || "";
+      client.delegates = data.delegates;
       readyResolve(client);
     } else if (data.type === "fatal") fail(new Error(data.message));
     else if (data.type === "result") {
@@ -84,7 +85,7 @@ export function createFrameClient(worker, capture) {
 export async function createWorkerTracker() {
   if (typeof Worker === "undefined" || typeof createImageBitmap === "undefined" ||
       typeof OffscreenCanvas === "undefined") throw new Error("Worker video API yoxdur.");
-  const worker = new Worker(new URL("./vision-worker.js?v=24", import.meta.url));
+  const worker = new Worker(new URL("./vision-worker.js?v=26", import.meta.url));
   const client = createFrameClient(worker, (source) => {
     const w = source.videoWidth || source.width, h = source.videoHeight || source.height;
     const factor = Math.min(1, 640 / Math.max(w, h));
@@ -99,24 +100,26 @@ export async function createWorkerTracker() {
 
 // Old browsers retain the same frame-synchronous behavior, but run inference
 // inline. No synthetic arm occluder is introduced if segmentation is unavailable.
-export function createInlineTracker(hand, segmenter, copyMask, closeMask, skinIndex, warning = "") {
+export function createInlineTracker(hand, segmenter, copyMask, closeMask, skinIndex, warning = "", maskSource = (v) => v) {
   const source = document.createElement("canvas");
   const context = source.getContext("2d", { alpha: false });
-  let pending = null, closed = false;
+  let pending = null, closed = false, lastHandAt = -Infinity;
   return {
     warning, inline: true,
     submitFrame(video, timestamp) {
       if (closed || pending || !video.videoWidth) return false;
       const factor = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
-      source.width = Math.round(video.videoWidth * factor);
-      source.height = Math.round(video.videoHeight * factor);
+      const w = Math.round(video.videoWidth * factor), h = Math.round(video.videoHeight * factor);
+      if (source.width !== w || source.height !== h) { source.width = w; source.height = h; }
       context.drawImage(video, 0, 0, source.width, source.height);
       try {
         const result = hand.detectForVideo(source, timestamp);
+        const hands = resultHands(result);
+        if (hands.length) lastHandAt = timestamp;
         let skin = null;
-        if (segmenter) {
+        if (segmenter && timestamp - lastHandAt <= 350) {
           try {
-            const output = segmenter.segmentForVideo(source, timestamp);
+            const output = segmenter.segmentForVideo(maskSource(source), timestamp);
             try { skin = copyMask(output, skinIndex); } finally { closeMask(output); }
           } catch {
             try { segmenter.close(); } catch { /* Failed GPU/CPU resource already gone. */ }
@@ -124,14 +127,14 @@ export function createInlineTracker(hand, segmenter, copyMask, closeMask, skinIn
             warning = "Real qol maskası dayandı; süni örtülmə söndürüldü.";
           }
         }
-        pending = { hands: resultHands(result), skin, frame: source, timestamp, warning };
+        pending = { hands, skin, frame: source, timestamp, warning };
       } catch (error) {
         pending = { error: error.message || String(error), timestamp };
       }
       return true;
     },
     takeFrame() { const result = pending; pending = null; return result; },
-    discardFrames() { pending = null; },
+    discardFrames() { pending = null; lastHandAt = -Infinity; },
     close() {
       if (closed) return;
       closed = true;

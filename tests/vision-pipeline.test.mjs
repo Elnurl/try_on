@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createFrameClient, createInlineTracker, resultHands } from "../app/static/watch-vto/vision-pipeline.js";
-import { bodySkinIndex, copySkinMask, closeSegmentation } from "../app/static/watch-vto/skin-mask.js";
+import { bodySkinIndex, copySkinMask, closeSegmentation, createMaskSource } from "../app/static/watch-vto/skin-mask.js";
 
 class WorkerStub extends EventTarget {
   sent = [];
@@ -97,7 +97,7 @@ test("inline fallback infers the captured frame and survives segmentation failur
   globalThis.document = { createElement: () => canvas };
   let segmentCalls = 0, handCalls = 0, closes = 0;
   const tracker = createInlineTracker({
-    detectForVideo(source) { assert.equal(source, canvas); handCalls++; return { landmarks: [] }; },
+    detectForVideo(source) { assert.equal(source, canvas); handCalls++; return { landmarks: [[]] }; },
     close() { closes++; },
   }, {
     segmentForVideo() { segmentCalls++; throw new Error("mask model failed"); },
@@ -159,4 +159,41 @@ test("observation packing retains independent hands and world coordinates", () =
   assert.equal(hands[0].landmarks, lm);
   assert.equal(hands[0].handedness, "Left");
   assert.equal(hands[0].score, 0.9);
+});
+test("segmentation input stays at native model resolution without resetting its canvas each frame", () => {
+  let w = 1, h = 1, resizes = 0, draws = 0;
+  const canvas = {
+    get width() { return w; }, set width(v) { w = v; resizes++; },
+    get height() { return h; }, set height(v) { h = v; resizes++; },
+    getContext: () => ({ drawImage() { draws++; } }),
+  };
+  const prepare = createMaskSource(canvas);
+  const video = { videoWidth: 1280, videoHeight: 720 };
+  assert.equal(prepare(video), canvas);
+  assert.deepEqual([w, h], [256, 144]);
+  prepare(video);
+  assert.equal(resizes, 2, "same dimensions must not reallocate the drawing surface");
+  assert.equal(draws, 2);
+  prepare({ width: 720, height: 1280 });
+  assert.deepEqual([w, h], [144, 256]);
+  assert.deepEqual(video, { videoWidth: 1280, videoHeight: 720 });
+});
+test("no-hand video skips expensive segmentation, retaining it only for short loss bridging", () => {
+  const previous = globalThis.document;
+  globalThis.document = { createElement: () => ({ width: 1, height: 1, getContext: () => ({ drawImage() {} }) }) };
+  let hasHand = false, calls = 0;
+  const tracker = createInlineTracker({
+    detectForVideo: () => ({ landmarks: hasHand ? [[]] : [] }), close() {},
+  }, {
+    segmentForVideo() { calls++; return {}; }, close() {},
+  }, copySkinMask, closeSegmentation, 2);
+  const video = { videoWidth: 1280, videoHeight: 720 };
+  const tick = (t) => { tracker.submitFrame(video, t); return tracker.takeFrame(); };
+  try {
+    tick(100); assert.equal(calls, 0);
+    hasHand = true; tick(130); assert.equal(calls, 1);
+    hasHand = false; tick(200); assert.equal(calls, 2);
+    tick(600); assert.equal(calls, 2);
+    tracker.discardFrames(); tick(700); assert.equal(calls, 2);
+  } finally { tracker.close(); globalThis.document = previous; }
 });

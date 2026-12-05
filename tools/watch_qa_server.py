@@ -10,15 +10,23 @@ PAGE = r"""<!doctype html><meta charset="utf-8"><title>Watch local regression</t
 <h3>Local frame replay · real inference / WebGL</h3>
 <canvas id="view" width="640" height="480"></canvas><canvas id="mask"></canvas><pre id="result">Loading…</pre>
 <script type="module">
-import {createWatchTryOn} from "/static/watch-vto/watch-engine.js?v=24";
+import {createWatchTryOn} from "/static/watch-vto/watch-engine.js?v=26";
 const canvas=document.querySelector("#view"), output=document.querySelector("#result");
 const source=document.createElement("canvas"), ctx=source.getContext("2d");
+const pattern=new URLSearchParams(location.search).has("pattern");
 const image=new Image(); image.src="/qa-image"; await image.decode();
-source.width=image.naturalWidth;source.height=image.naturalHeight;ctx.drawImage(image,0,0);
-const stream=source.captureStream(15);
+source.width=pattern?1280:image.naturalWidth;source.height=pattern?720:image.naturalHeight;
+function drawSource(){
+  if(!pattern){ctx.drawImage(image,0,0);return;}
+  const w=source.width/2,h=source.height/2;
+  for(const [color,x,y] of [["#f00",0,0],["#0f0",1,0],["#00f",0,1],["#ff0",1,1]]){
+    ctx.fillStyle=color;ctx.fillRect(x*w,y*h,w,h);
+  }
+}
+drawSource();
 // Only this localhost harness substitutes prerecorded frames for a physical camera.
-Object.defineProperty(navigator.mediaDevices,"getUserMedia",{value:async()=>stream});
-window.qa={frames:0,errors:[],warnings:[]};
+Object.defineProperty(navigator.mediaDevices,"getUserMedia",{value:async()=>source.captureStream(30)});
+window.qa={frames:0,errors:[],warnings:[],pixelChecks:[]};
 window.addEventListener("error",e=>qa.errors.push(e.message));
 canvas.addEventListener("watch-warning",e=>qa.warnings.push(e.detail.message));
 canvas.addEventListener("watch-status",e=>{qa.status=e.detail;});
@@ -33,13 +41,35 @@ canvas.addEventListener("watch-debug-frame",({detail:d})=>{
   }
   output.textContent=JSON.stringify(qa,null,2);
 });
+let stage=0,benchmarkStarted=false;
+canvas.addEventListener("watch-render-frame",({detail})=>{
+  if(!pattern||!qa.frames||benchmarkStarted)return;
+  const expectedSize=stage===0?[640,360]:[360,640];
+  if(detail.frameWidth!==expectedSize[0]||detail.frameHeight!==expectedSize[1])return;
+  const gl=canvas.getContext("webgl2")||canvas.getContext("webgl");
+  const w=gl.drawingBufferWidth,h=gl.drawingBufferHeight;
+  const colors=[];
+  for(const [x,y] of [[.1,.9],[.9,.9],[.1,.1],[.9,.1]]){
+    const pixel=new Uint8Array(4);gl.readPixels(Math.floor(x*w),Math.floor(y*h),1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);colors.push([...pixel]);
+  }
+  const expected=[[255,0,0],[0,255,0],[0,0,255],[255,255,0]];
+  const passed=colors.every((c,i)=>expected[i].every((v,k)=>Math.abs(v-c[k])<12));
+  qa.pixelChecks.push({stage,frame:[detail.frameWidth,detail.frameHeight],colors,passed});
+  if(!passed){qa.errors.push("GPU camera does not fill all four corners");return;}
+  if(stage===0){stage++;source.width=720;source.height=1280;drawSource();return;}
+  benchmarkStarted=true;
+  qaEngine.dispose();clearInterval(window.qaInterval);
+  const worker=new Worker("/qa-bench-worker.js");
+  worker.onmessage=({data})=>{qa.benchmark=data;qa.complete=true;worker.terminate();output.textContent=JSON.stringify(qa,null,2);};
+  worker.onerror=e=>{qa.errors.push(e.message);qa.complete=true;};
+  createImageBitmap(image).then(frame=>worker.postMessage({frame},[frame]));
+});
 try{
   const engine=await createWatchTryOn(canvas);window.qaEngine=engine;
   const model=await fetch("/qa-model").then(r=>r.arrayBuffer());
   qa.model=await engine.setModel(model);engine.setOptions({debugFrames:true});
+  window.qaInterval=setInterval(drawSource,33);
   await engine.startCamera();qa.started=true;
-  // Force new stream frames without moving the prerecorded subject.
-  setInterval(()=>ctx.drawImage(image,0,0),67);
 }catch(e){qa.errors.push(e.stack||e.message);output.textContent=JSON.stringify(qa,null,2);}
 </script>"""
 
@@ -55,6 +85,13 @@ class Handler(SimpleHTTPRequestHandler):
             body = PAGE.encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif route == "/qa-bench-worker.js":
+            body = (Path(__file__).parent / "watch_qa_benchmark.js").read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/javascript")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)

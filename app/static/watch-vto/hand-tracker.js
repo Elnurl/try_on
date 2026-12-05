@@ -1,5 +1,5 @@
-import { createWorkerTracker, createInlineTracker } from "./vision-pipeline.js?v=24";
-import { bodySkinIndex, copySkinMask, closeSegmentation } from "./skin-mask.js?v=24";
+import { createWorkerTracker, createInlineTracker } from "./vision-pipeline.js?v=26";
+import { bodySkinIndex, copySkinMask, closeSegmentation, createMaskSource } from "./skin-mask.js?v=26";
 
 // Both paths pair inference with the exact displayed frame.
 const MODULE = "/static/vendor/mediapipe/vision_bundle.mjs";
@@ -7,7 +7,13 @@ const WASM_BASE = "/static/vendor/mediapipe/wasm";
 const MODEL_URL = "/static/vendor/mediapipe/hand_landmarker.task";
 
 export async function createHandTracker() {
-  try { return await createWorkerTracker(); } catch { /* Older browsers use inline inference. */ }
+  try {
+    const tracker = await createWorkerTracker();
+    // Some browsers support WebGL in a page but not in an OffscreenCanvas
+    // worker. Try their page GPU before accepting the expensive CPU skin path.
+    if (tracker.delegates?.skin !== "CPU") return tracker;
+    tracker.close();
+  } catch { /* Older browsers use inline inference. */ }
   const mp = await import(MODULE);
   const vision = await mp.FilesetResolver.forVisionTasks(WASM_BASE);
 
@@ -30,13 +36,15 @@ export async function createHandTracker() {
 
   let segmenter = null;
   try {
-    segmenter = await mp.ImageSegmenter.createFromOptions(vision, {
+    const buildSkin = (delegate) => mp.ImageSegmenter.createFromOptions(vision, {
       baseOptions: {
-        modelAssetPath: "/static/vendor/mediapipe/selfie_multiclass_256x256.tflite", delegate: "CPU",
+        modelAssetPath: "/static/vendor/mediapipe/selfie_multiclass_256x256.tflite", delegate,
       },
       runningMode: "VIDEO", outputCategoryMask: true, outputConfidenceMasks: false,
     });
+    try { segmenter = await buildSkin("GPU"); } catch { segmenter = await buildSkin("CPU"); }
   } catch { /* No invented cylinder when the real mask is unavailable. */ }
   return createInlineTracker(landmarker, segmenter, copySkinMask, closeSegmentation,
-    bodySkinIndex(segmenter?.getLabels()), segmenter ? "" : "Real qol maskası açıla bilmədi.");
+    bodySkinIndex(segmenter?.getLabels()), segmenter ? "" : "Real qol maskası açıla bilmədi.",
+    createMaskSource(document.createElement("canvas")));
 }
