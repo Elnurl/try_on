@@ -36,6 +36,18 @@ FILES = [
     (WASM / "vision_wasm_nosimd_internal.wasm", f"{UNPKG}/wasm/vision_wasm_nosimd_internal.wasm", 1_000_000),
     (VENDOR / "face_landmarker.task", MODEL_URL, 1_000_000),
     (
+        VENDOR / "hand_landmarker.task",
+        "https://storage.googleapis.com/mediapipe-models/"
+        "hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+        1_000_000,
+    ),
+    (
+        VENDOR / "pose_landmarker_lite.task",
+        "https://storage.googleapis.com/mediapipe-models/"
+        "pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+        1_000_000,
+    ),
+    (
         VENDOR / "selfie_multiclass_256x256.tflite",
         "https://storage.googleapis.com/mediapipe-models/"
         "image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite",

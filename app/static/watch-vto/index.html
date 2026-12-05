@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="az">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Saat VTO</title>
+    <link rel="stylesheet" href="/static/watch-vto/watch.css?v=6" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "/static/vendor/three/build/three.module.js",
+          "three/addons/": "/static/vendor/three/examples/jsm/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <header class="top">
+      <strong>Saat VTO</strong>
+      <span id="status">hazırlanır…</span>
+    </header>
+
+    <main class="stage">
+      <canvas id="view"></canvas>
+      <p class="hint" id="hint">1) GLB yüklə. 2) Kameranı aç — saat biləyə oturacaq. 3) Lazım olsa Sol/Sağ/Ölçü ilə düzəlt.</p>
+    </main>
+
+    <section class="calib" id="calibPanel">
+      <div class="pad">
+        <button type="button" class="btn" data-nudge="x" data-delta="-4">← Sol</button>
+        <button type="button" class="btn" data-nudge="x" data-delta="4">Sağ →</button>
+        <button type="button" class="btn" data-nudge="y" data-delta="4">↑ Barmaq</button>
+        <button type="button" class="btn" data-nudge="y" data-delta="-4">↓ Dirsək</button>
+        <button type="button" class="btn" data-nudge="z" data-delta="3">Ön (üzə)</button>
+        <button type="button" class="btn" data-nudge="z" data-delta="-3">Arxa (içəri)</button>
+        <button type="button" class="btn" data-nudge="yaw" data-delta="-8">↺ Fırlat</button>
+        <button type="button" class="btn" data-nudge="yaw" data-delta="8">Fırlat ↻</button>
+        <button type="button" class="btn" data-nudge="pitch" data-delta="-6">Əy (aşağı)</button>
+        <button type="button" class="btn" data-nudge="pitch" data-delta="6">Əy (yuxarı)</button>
+        <button type="button" class="btn" data-nudge="yaw" data-delta="180">Üzü çevir</button>
+      </div>
+      <label class="slider">Ölçü <input id="scale" type="range" min="45" max="140" value="100" /></label>
+      <button type="button" class="btn ghost" id="reset">Sıfırla</button>
+    </section>
+
+    <footer class="bar">
+      <label class="btn file">
+        3D model (.glb)
+        <input id="file" type="file" accept=".glb,model/gltf-binary" hidden />
+      </label>
+      <button type="button" class="btn" id="rear" disabled>Arxa kamera</button>
+      <button type="button" class="btn" id="front" disabled>Ön kamera</button>
+      <button type="button" class="btn ghost" id="stopCam" disabled>Dayandır</button>
+    </footer>
+
+    <script type="module" src="/static/watch-vto/main.js?v=12"></script>
+  </body>
+</html>

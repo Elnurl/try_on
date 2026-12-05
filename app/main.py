@@ -211,6 +211,12 @@ def embed():
     return page("embed.html")
 
 
+@app.get("/watch", include_in_schema=False)
+def watch_vto():
+    """Standalone wrist VTO lab (outside eyewear pipeline)."""
+    return FileResponse(STATIC / "watch-vto" / "index.html", headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/studio", include_in_schema=False)
 def studio():
     return page("studio.html")
