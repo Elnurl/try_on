@@ -1,5 +1,6 @@
 /**
- * MediaPipe Pose Landmarker (lite) — elbow + wrist (image + world).
+ * MediaPipe Pose Landmarker (lite) — forearm + knuckle anchors (image + world).
+ * Pose world landmarks are camera-aligned (unlike Hand worldLandmarks).
  */
 const MODULE = "/static/vendor/mediapipe/vision_bundle.mjs";
 const WASM_BASE = "/static/vendor/mediapipe/wasm";
@@ -10,6 +11,12 @@ const POSE = {
   rightElbow: 14,
   leftWrist: 15,
   rightWrist: 16,
+  leftPinky: 17,
+  rightPinky: 18,
+  leftIndex: 19,
+  rightIndex: 20,
+  leftThumb: 21,
+  rightThumb: 22,
 };
 
 function withTimeout(promise, ms) {
@@ -22,16 +29,35 @@ function withTimeout(promise, ms) {
 function pickSide(lm, wlm, right) {
   const ei = right ? POSE.rightElbow : POSE.leftElbow;
   const wi = right ? POSE.rightWrist : POSE.leftWrist;
+  const ii = right ? POSE.rightIndex : POSE.leftIndex;
+  const pi = right ? POSE.rightPinky : POSE.leftPinky;
+  const ti = right ? POSE.rightThumb : POSE.leftThumb;
   const elbow = lm[ei];
   const wrist = lm[wi];
   if (!elbow || !wrist) return null;
   if (elbow.visibility != null && elbow.visibility < 0.25) return null;
   if (wrist.visibility != null && wrist.visibility < 0.25) return null;
+
+  const index = lm[ii] || null;
+  const pinky = lm[pi] || null;
+  const thumb = lm[ti] || null;
+  const knuckleOk =
+    index &&
+    pinky &&
+    (index.visibility == null || index.visibility >= 0.2) &&
+    (pinky.visibility == null || pinky.visibility >= 0.2);
+
   return {
     elbow,
     wrist,
+    index: knuckleOk ? index : null,
+    pinky: knuckleOk ? pinky : null,
+    thumb: thumb && (thumb.visibility == null || thumb.visibility >= 0.15) ? thumb : null,
     elbowWorld: wlm ? wlm[ei] : null,
     wristWorld: wlm ? wlm[wi] : null,
+    indexWorld: knuckleOk && wlm ? wlm[ii] : null,
+    pinkyWorld: knuckleOk && wlm ? wlm[pi] : null,
+    thumbWorld: wlm && thumb ? wlm[ti] : null,
     side: right ? "Right" : "Left",
   };
 }
