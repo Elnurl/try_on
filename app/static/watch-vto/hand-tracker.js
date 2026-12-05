@@ -1,4 +1,4 @@
-import { createWorkerTracker, createInlineTracker } from "./vision-pipeline.js?v=28";
+import { createWorkerTracker, createInlineTracker } from "./vision-pipeline.js?v=29";
 import { bodySkinIndex, copySkinMask, closeSegmentation, createMaskSource } from "./skin-mask.js?v=26";
 
 // Both paths pair inference with the exact displayed frame.
@@ -20,6 +20,9 @@ export async function createHandTracker() {
 
   const build = (delegate) =>
     mp.HandLandmarker.createFromOptions(vision, {
+      // MediaPipe otherwise chooses OffscreenCanvas again, even on the page.
+      // This fallback specifically exists for browsers where that path failed.
+      canvas: document.createElement("canvas"),
       baseOptions: { modelAssetPath: MODEL_URL, delegate },
       runningMode: "VIDEO",
       numHands: 1,
@@ -40,6 +43,7 @@ export async function createHandTracker() {
   let segmenter = null;
   try {
     const buildSkin = (delegate) => mp.ImageSegmenter.createFromOptions(vision, {
+      canvas: document.createElement("canvas"),
       baseOptions: {
         modelAssetPath: "/static/vendor/mediapipe/selfie_multiclass_256x256.tflite", delegate,
       },

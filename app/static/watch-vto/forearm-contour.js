@@ -26,6 +26,15 @@ export function measureForearm(mask, width, height, options) {
   const inside = (x, y) => x >= 0 && y >= 0 && x <= width - 1 && y <= height - 1;
   const skin = (x, y) => inside(x, y) &&
     mask[Math.round(y) * width + Math.round(x)] >= threshold;
+  const supportedSkin = (x, y) => {
+    if (skin(x, y)) return true;
+    // A single missed interior pixel must not split an otherwise observed arm
+    // into two runs. Require observed skin on all four sides; never bridge an
+    // edge, a gap between arms, or alter the mask used by the renderer.
+    const ix = Math.round(x), iy = Math.round(y);
+    return skin(ix - 1, iy) && skin(ix + 1, iy) &&
+      skin(ix, iy - 1) && skin(ix, iy + 1);
+  };
   const offsets = [-0.4, -0.2, 0, 0.2, 0.4];
   const step = 0.5;
 
@@ -44,7 +53,7 @@ export function measureForearm(mask, width, height, options) {
       for (let s = -extent; s <= extent + step; s += step) {
         const x = p[0] + perpendicular[0] * s;
         const y = p[1] + perpendicular[1] * s;
-        const foreground = s <= extent && skin(x, y);
+        const foreground = s <= extent && supportedSkin(x, y);
         if (foreground && start === null) start = s;
         if (!foreground && start !== null) {
           const end = s - step;
@@ -114,7 +123,7 @@ export function measureForearm(mask, width, height, options) {
     const lateral = finalFit.mean + finalFit.slope * t;
     const x = refinedCenter[0] + direction[0] * t + second.perpendicular[0] * lateral;
     const y = refinedCenter[1] + direction[1] * t + second.perpendicular[1] * lateral;
-    gap = skin(x, y) ? 0 : gap + step;
+    gap = supportedSkin(x, y) ? 0 : gap + step;
     if (gap > Math.max(1, 0.04 * expected)) return null;
   }
   const finalDirection = direction.map((v, i) => v + second.perpendicular[i] * finalFit.slope);

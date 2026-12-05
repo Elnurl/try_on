@@ -93,7 +93,7 @@ export function createFrameClient(worker, capture) {
 export async function createWorkerTracker() {
   if (typeof Worker === "undefined" || typeof createImageBitmap === "undefined" ||
       typeof OffscreenCanvas === "undefined") throw new Error("Worker video API yoxdur.");
-  const worker = new Worker(new URL("./vision-worker.js?v=28", import.meta.url));
+  const worker = new Worker(new URL("./vision-worker.js?v=29", import.meta.url));
   const client = createFrameClient(worker, (source) => {
     const w = source.videoWidth || source.width, h = source.videoHeight || source.height;
     const factor = Math.min(1, 640 / Math.max(w, h));

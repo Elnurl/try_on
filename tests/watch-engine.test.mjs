@@ -15,6 +15,7 @@ const threeStub = data(`
     constructor() { globalThis.__watch.renderer = this; }
     setPixelRatio(value) { this.pixelRatio = value; } setSize() {} clearDepth() {}
     render(scene) {
+      globalThis.__watch.beforeRender?.(scene);
       this.renderCalls = (this.renderCalls || 0) + 1;
       if (scene.children[0]?.geometry?.type === "PlaneGeometry") this.backgroundScene = scene;
       this.scene = scene;
@@ -32,8 +33,9 @@ registerHooks({
     if (specifier === "three/addons/controls/OrbitControls.js") {
       return { shortCircuit: true, url: data(`
         import { Vector3 } from ${JSON.stringify(threeUrl)};
-        export class OrbitControls {
-          constructor(camera) { this.target = new Vector3(); this.camera = camera; }
+        import { EventDispatcher } from ${JSON.stringify(threeUrl)};
+        export class OrbitControls extends EventDispatcher {
+          constructor(camera) { super(); this.target = new Vector3(); this.camera = camera; globalThis.__watch.controls = this; }
           update() { this.camera.lookAt(this.target); }
           dispose() {}
         }
@@ -515,20 +517,20 @@ test("unchanged matched camera frames do not repeatedly draw the live model", as
   } finally { s.engine.dispose(); }
 });
 
-test("phone live rendering bounds pixel cost and restores full-resolution preview", async () => {
+test("phone live rendering preserves the desktop resolution and correct mask viewport", async () => {
   const s = await setup({ mobile: true, deviceRatio: 3 });
   try {
     await s.engine.setModel(makeGlb());
     assert.equal(s.renderer.pixelRatio, 2);
     await s.engine.startCamera();
-    assert.equal(s.renderer.pixelRatio, 1.25);
+    assert.equal(s.renderer.pixelRatio, 2, "phone must not silently lower live model resolution");
     s.canvas.clientWidth = 439; s.canvas.clientHeight = 567;
     s.tick(2000);
     assert.equal(s.watch().visible, true);
     const material = s.watch().children.find((n) => n.type === "Group").children[0].children[0].material;
     const shader = { uniforms: {}, vertexShader: "", fragmentShader: "" };
     material.onBeforeCompile(shader);
-    assert.deepEqual(shader.uniforms.watchViewport.value.toArray(), [548, 708],
+    assert.deepEqual(shader.uniforms.watchViewport.value.toArray(), [878, 1134],
       "mask UVs use the integer drawing buffer, not fractional CSS×DPR dimensions");
     s.engine.stopCamera();
     assert.equal(s.renderer.pixelRatio, 2);
@@ -537,7 +539,7 @@ test("phone live rendering bounds pixel cost and restores full-resolution previe
   } finally { s.engine.dispose(); }
 });
 
-test("phone LOD swaps rendering geometry only and restores originals before preview/disposal", async () => {
+test("phone preserves full original geometry and materials across camera, reconfiguration and preview", async () => {
   const s = await setup({ mobile: true });
   const segments = 255, positions = new Float32Array((segments + 1) ** 2 * 3);
   const indices = new Uint16Array(segments * segments * 6);
@@ -551,28 +553,49 @@ test("phone LOD swaps rendering geometry only and restores originals before prev
     const a = y * (segments + 1) + x, b = a + 1, c = a + segments + 1, d = c + 1;
     indices.set([a, b, d, a, d, c], k); k += 6;
   }
-  let originalDisposals = 0, liveDisposals = 0;
+  let originalDisposals = 0;
   try {
     const profile = { ...DEFAULT_PROFILE, alignmentVersion: 1, autoFit: false };
     await s.engine.setModel(prepareGlb(makeGlb({}, { positions, indices }), profile));
     s.tick(1000);
     const mesh = s.watch().children.find((n) => n.type === "Group").children[0].children[0];
     const original = mesh.geometry;
+    const material = mesh.material;
     original.addEventListener("dispose", () => originalDisposals++);
     await s.engine.startCamera();
     const live = mesh.geometry;
-    assert.notEqual(live, original);
-    assert.ok(live.index.count < original.index.count);
-    live.addEventListener("dispose", () => liveDisposals++);
+    assert.equal(live, original, "no automatic geometry simplification on a phone");
+    assert.equal(mesh.material, material, "PBR and texture references stay original");
     s.engine.configure(profile);
-    assert.equal(mesh.geometry, live, "live reconfiguration computes from originals, then reapplies cached LOD");
+    assert.equal(mesh.geometry, original);
     assert.deepEqual(s.engine.getProfile(), profile);
     assert.equal(originalDisposals, 0);
     s.engine.stopCamera();
     assert.equal(mesh.geometry, original);
     s.engine.dispose();
     assert.equal(originalDisposals, 1);
-    assert.equal(liveDisposals, 1);
+  } finally { s.engine.dispose(); }
+});
+
+test("static full-detail preview is drawn on changes, including wheel zoom and controls damping", async () => {
+  const s = await setup({ mobile: true });
+  try {
+    await s.engine.setModel(makeGlb());
+    s.tick(1000);
+    const calls = s.renderer.renderCalls;
+    s.tick(1016); s.tick(1033); s.tick(1050);
+    assert.equal(s.renderer.renderCalls, calls, "idle preview does not compete with GPU inference warmup");
+    s.controls.dispatchEvent({ type: "change" });
+    s.tick(1066);
+    assert.equal(s.renderer.renderCalls, calls + 2, "wheel zoom without a model change still draws");
+    s.tick(1083);
+    assert.equal(s.renderer.renderCalls, calls + 2);
+    s.canvas.clientWidth = 439;
+    s.tick(1100);
+    assert.equal(s.renderer.renderCalls, calls + 4, "resize invalidates preview");
+    s.engine.setOptions({ showAxes: true });
+    s.tick(1116);
+    assert.equal(s.renderer.renderCalls, calls + 6);
   } finally { s.engine.dispose(); }
 });
 
@@ -649,6 +672,47 @@ test("processed-frame size changes replace GPU texture storage instead of shrink
     s.engine.stopCamera();
     assert.equal(originalDisposed, true);
   } finally { s.engine.dispose(); }
+});
+
+test("immutable worker bitmaps upload directly, stay alive until render and retain correct crop/reflection", async () => {
+  const previous = globalThis.ImageBitmap;
+  globalThis.ImageBitmap = class ImageBitmap {
+    constructor(width, height) { this.width = width; this.height = height; this.closes = 0; }
+    close() { this.closes++; this.width = this.height = 0; }
+  };
+  const s = await setup();
+  let packet;
+  s.createHands = async () => ({
+    submitFrame() { return true; }, takeFrame() { const value = packet; packet = null; return value; },
+    discardFrames() { packet?.frame?.close(); packet = null; }, close() {},
+  });
+  try {
+    await s.engine.setModel(makeGlb());
+    await s.engine.startCamera({ facingMode: "user" });
+    const bitmap = new ImageBitmap(360, 640);
+    packet = { timestamp: 2000, hands: [makeHand()], frame: bitmap };
+    s.beforeRender = (scene) => {
+      const map = scene.children[0]?.material?.map;
+      if (map?.image === bitmap) assert.equal(bitmap.closes, 0, "bitmap remains alive through actual upload");
+    };
+    s.tick(2033);
+    const texture = s.renderer.backgroundScene.children[0].material.map;
+    assert.equal(texture.image, bitmap, "no intermediate canvas copy");
+    assert.equal(s.presentedFrame, undefined);
+    assert.equal(bitmap.closes, 1);
+    near(texture.repeat.x, -1);
+    near(texture.repeat.y, -.421875);
+    near(texture.offset.y, (1 + .421875) / 2);
+    s.canvas.clientWidth = 480; s.canvas.clientHeight = 640;
+    s.beforeRender = null;
+    s.tick(2050, false);
+    near(texture.repeat.y, -.75, "crop uses retained dimensions after ImageBitmap.close()");
+    assert.equal(bitmap.closes, 1);
+  } finally {
+    s.engine.dispose();
+    if (previous === undefined) delete globalThis.ImageBitmap;
+    else globalThis.ImageBitmap = previous;
+  }
 });
 
 test("GPU warmup and stalled inference never freeze the live camera preview", async () => {

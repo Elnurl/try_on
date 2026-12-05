@@ -1,4 +1,4 @@
-import { measureForearm } from "./forearm-contour.js?v=28";
+import { measureForearm } from "./forearm-contour.js?v=29";
 
 // Refine in source-mask coordinates, before cover cropping / front-camera
 // reflection. Wrist thickness is still an approximate monocular depth ratio.

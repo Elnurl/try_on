@@ -2,15 +2,15 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { createHandTracker } from "./hand-tracker.js?v=28";
+import { createHandTracker } from "./hand-tracker.js?v=29";
 import { createArmTracker } from "./arm-tracker.js?v=24";
 import { coverTransform, estimateWrist, createAnatomyCalibration } from "./wrist-math.js?v=28";
 import { DEFAULT_PROFILE, inspectGlb, validateProfile } from "./model-profile.js?v=23";
 import { detectBraceletOpening, inferWatchAlignment } from "./bracelet-fit.js?v=23";
 import { createSkinOcclusion } from "./skin-occlusion.js?v=28";
-import { fitObservedForearm } from "./contour-fit.js?v=28";
+import { fitObservedForearm } from "./contour-fit.js?v=29";
 import { createPoseFilter } from "./pose-filter.js?v=24";
-import { createLiveModelLod } from "./live-model-lod.js?v=28";
+import { createGpuTimer } from "./gpu-timer.js?v=29";
 
 function disposeObject(object) {
   const geometries = new Set(), materials = new Set(), textures = new Set();
@@ -34,10 +34,8 @@ function disposeObject(object) {
 
 export async function createWatchTryOn(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+  const gpuTimer = createGpuTimer(renderer.getContext?.());
   const previewPixelRatio = Math.min(devicePixelRatio || 1, 2);
-  const mobile = navigator.userAgentData?.mobile ||
-    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || "") ||
-    (navigator.maxTouchPoints > 1 && /Macintosh/i.test(navigator.userAgent || ""));
   let pixelRatio = previewPixelRatio;
   renderer.setPixelRatio(pixelRatio);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -78,12 +76,13 @@ export async function createWatchTryOn(canvas) {
 
   let width = 1, height = 1, mode = "idle", status = "idle", disposed = false;
   let modelMount = null, profile = validateProfile(DEFAULT_PROFILE);
-  let liveModelLod = null;
+  let modelTriangles = 0;
   let defaultProfile = validateProfile(DEFAULT_PROFILE);
   let modelSize = new THREE.Vector3(1, 1, 1);
   let opening = null, openingKey = "";
   const anatomyByHand = new Map();
   let video = null, videoTexture = null, mirror = false, presented = null, presentationContext = null;
+  let presentationBitmap = null, presentationIsBitmap = false;
   let liveTexture = null, presentationTexture = null;
   let videoSize = "";
   let hands = null, handsPromise = null, arm = null, armPromise = null;
@@ -97,6 +96,8 @@ export async function createWatchTryOn(canvas) {
   let lastTiming = null;
   let cachedArm = null, selected = null, hasPose = false, trackingErrors = 0;
   let options = { hand: "auto", useForearm: false, showAxes: false };
+  const invalidate = () => { renderDirty = true; };
+  controls.addEventListener?.("change", invalidate);
   const position = new THREE.Vector3(), rotation = new THREE.Quaternion();
   const scale = { model: 1, wrist: 1 };
   const matrix = new THREE.Matrix4(), targetQuat = new THREE.Quaternion();
@@ -126,8 +127,11 @@ export async function createWatchTryOn(canvas) {
     if (!videoTexture) return;
     videoSize = `${video.videoWidth}x${video.videoHeight}`;
     const c = crop();
-    videoTexture.repeat.set(mirror ? -c.x : c.x, c.y);
-    videoTexture.offset.set(0.5 - videoTexture.repeat.x / 2, (1 - c.y) / 2);
+    // ImageBitmap ignores Texture.flipY. Correct its native upload orientation
+    // in UVs without copying the exact source frame through another 2D canvas.
+    const bitmap = videoTexture === presentationTexture && presentationIsBitmap;
+    videoTexture.repeat.set(mirror ? -c.x : c.x, bitmap ? -c.y : c.y);
+    videoTexture.offset.set(0.5 - videoTexture.repeat.x / 2, (1 - videoTexture.repeat.y) / 2);
   }
   function resize(w, h) {
     renderDirty = true;
@@ -141,6 +145,7 @@ export async function createWatchTryOn(canvas) {
   }
   function framePreview() {
     if (!modelMount) return;
+    renderDirty = true;
     const { planeW, planeH } = planeSize();
     const size = Math.min(planeW * 0.6, planeH * 0.6 / Math.max(modelSize.y, modelSize.z, 1));
     watch.position.set(0, 0, 0);
@@ -152,7 +157,6 @@ export async function createWatchTryOn(canvas) {
   function configure(value) {
     renderDirty = true;
     const next = validateProfile(value);
-    liveModelLod?.restore();
     if (modelMount) {
       watch.remove(modelMount);
       modelMount.position.set(0, 0, 0);
@@ -181,7 +185,6 @@ export async function createWatchTryOn(canvas) {
       if (next.autoFit && opening) axes.position.fromArray(opening.center).sub(new THREE.Vector3(...next.pivot));
     }
     profile = next;
-    if (mode === "live") liveModelLod?.activate();
     hasPose = false;
     poseFilter.reset();
     if (mode === "preview") framePreview();
@@ -233,8 +236,6 @@ export async function createWatchTryOn(canvas) {
       throw error;
     }
     stopCamera();
-    liveModelLod?.dispose();
-    liveModelLod = null;
     if (modelMount) {
       watch.remove(modelMount);
       disposeObject(modelMount);
@@ -245,8 +246,11 @@ export async function createWatchTryOn(canvas) {
     modelMount.add(gltf.scene);
     skinOcclusion.install(gltf.scene);
     watch.add(modelMount);
+    modelTriangles = 0;
     modelMount.traverse((node) => {
       if (node.isMesh) {
+        modelTriangles += (node.geometry?.index?.count || node.geometry?.attributes.position?.count || 0) /
+          3 * (node.isInstancedMesh ? node.count : 1);
         node.renderOrder = 1;
         const materials = Array.isArray(node.material) ? node.material : [node.material];
         materials.forEach((m) => { if (m && "envMapIntensity" in m) m.envMapIntensity = 1.25; });
@@ -262,11 +266,13 @@ export async function createWatchTryOn(canvas) {
       ...(alignment ? { rotation: alignment.rotation, pivot: [0, 0, 0], alignmentVersion: 1 } : {}),
     });
     defaultProfile = validateProfile(profile);
-    if (mobile) liveModelLod = createLiveModelLod(gltf.scene);
     setStatus(embedded ? "prepared" : "model-ready");
     return { profile: validateProfile(profile), prepared: !!embedded };
   }
   function releaseVideo() {
+    presentationBitmap?.close();
+    presentationBitmap = null;
+    presentationIsBitmap = false;
     if (video) {
       video.srcObject?.getTracks().forEach((track) => track.stop());
       video.srcObject = null;
@@ -285,7 +291,7 @@ export async function createWatchTryOn(canvas) {
   }
   function stopCamera() {
     cameraGeneration++;
-    liveModelLod?.restore();
+    renderDirty = true;
     releaseVideo();
     hasPose = false;
     poseFilter.reset();
@@ -336,8 +342,6 @@ export async function createWatchTryOn(canvas) {
     try {
       await ensureHands();
       if (disposed || generation !== cameraGeneration) return false;
-      await liveModelLod?.ready;
-      if (disposed || generation !== cameraGeneration) return false;
       if (hands.warning) emit("watch-warning", { message: hands.warning });
       setStatus("camera");
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -377,8 +381,7 @@ export async function createWatchTryOn(canvas) {
       bgMaterial.color.set(0xffffff);
       bgMaterial.needsUpdate = true;
       mode = "live";
-      liveModelLod?.activate();
-      pixelRatio = mobile ? Math.min(previewPixelRatio, 1.25) : previewPixelRatio;
+      pixelRatio = previewPixelRatio;
       renderer.setPixelRatio(pixelRatio);
       renderDirty = true;
       controls.enabled = false;
@@ -551,11 +554,12 @@ export async function createWatchTryOn(canvas) {
       emit("watch-metrics", {
         fps: Math.round(frames * 1000 / (now - lastMetrics)), handedness: selected?.handedness,
         renderFps: Math.round(renderFrames * 1000 / (now - lastMetrics)),
-        timing: lastTiming, renderSubmitMs, frameProcessMs, delegates: hands.delegates,
+        timing: lastTiming, renderSubmitMs, renderGpuMs: gpuTimer.poll(),
+        frameProcessMs, delegates: hands.delegates,
         occlusion: skinOcclusion.getSurface().usable ? "surface" :
           skinOcclusion.uniforms.watchSkinEnabled.value ? "silhouette" : "none",
         contour: watch.visible && !!lastRawPose?.contour, pixelRatio,
-        model: liveModelLod?.stats || null,
+        model: { status: "original", active: false, originalTriangles: modelTriangles },
       });
       lastMetrics = now;
       frames = 0;
@@ -565,6 +569,7 @@ export async function createWatchTryOn(canvas) {
   function loop(now) {
     if (disposed) return;
     raf = requestAnimationFrame(loop);
+    gpuTimer.poll();
     const w = canvas.clientWidth || 640, h = canvas.clientHeight || 480;
     if (w !== width || h !== height) resize(w, h);
     if (mode === "live" && videoSize !== `${video.videoWidth}x${video.videoHeight}`) updateVideoCrop();
@@ -575,23 +580,33 @@ export async function createWatchTryOn(canvas) {
         lastTiming = packet.timing || null;
         const stale = !hands.inline && packet.timing?.totalMs > 500;
         if (packet.frame && !stale) {
-          if (!presentationTexture || presented.width !== packet.frame.width || presented.height !== packet.frame.height) {
+          const bitmap = typeof ImageBitmap !== "undefined" && packet.frame instanceof ImageBitmap;
+          if (!presentationTexture || bitmap !== presentationIsBitmap ||
+              presented.width !== packet.frame.width || presented.height !== packet.frame.height) {
             // WebGL texture storage is immutable after upload. Reusing the
             // original camera-sized allocation painted the smaller worker frame
             // into one quarter of it. Replace the texture when dimensions change.
             presentationTexture?.dispose();
             presented.width = packet.frame.width;
             presented.height = packet.frame.height;
-            presentationTexture = new THREE.CanvasTexture(presented);
+            presentationTexture = bitmap ? new THREE.Texture(packet.frame) : new THREE.CanvasTexture(presented);
             presentationTexture.colorSpace = THREE.SRGBColorSpace;
           }
+          presentationIsBitmap = bitmap;
           if (videoTexture !== presentationTexture) {
             videoTexture = presentationTexture;
             bgMaterial.map = videoTexture;
             bgMaterial.needsUpdate = true;
           }
-          presentationContext.drawImage(packet.frame, 0, 0);
-          packet.frame.close?.();
+          if (bitmap) {
+            presentationTexture.image = packet.frame;
+            presentationBitmap = packet.frame;
+          } else {
+            // Inline source canvases are mutable and may be reused by the next
+            // inference before render: they still need a separate snapshot.
+            presentationContext.drawImage(packet.frame, 0, 0);
+            packet.frame.close?.();
+          }
           videoTexture.needsUpdate = true;
           updateVideoCrop();
         }
@@ -630,14 +645,22 @@ export async function createWatchTryOn(canvas) {
     // A matched presentation bitmap and its watch do not change between
     // inference packets. Re-drawing a million-vertex PBR model at 60Hz here
     // competed with the hand/skin GPU tasks for no visible benefit.
-    const rawVideoChanged = videoTexture === liveTexture && video?.currentTime !== renderedVideoTime;
-    if (mode === "live" && !renderDirty && watch.visible === renderedVisible && !rawVideoChanged) return;
+    const rawVideoChanged = mode === "live" && videoTexture === liveTexture &&
+      video?.currentTime !== renderedVideoTime;
+    // OrbitControls emits changes for pointer input, wheel zoom and damping.
+    // An untouched full-detail preview must not consume the GPU while inference
+    // is loading, or keep drawing two million triangles after the camera stops.
+    if (!renderDirty && watch.visible === renderedVisible && !rawVideoChanged) return;
     const renderStarted = performance.now();
+    gpuTimer.begin();
     renderer.autoClear = true;
     renderer.render(bgScene, bgCamera);
     renderer.autoClear = false;
     renderer.clearDepth();
     renderer.render(scene, camera);
+    gpuTimer.end();
+    presentationBitmap?.close();
+    presentationBitmap = null;
     renderer.autoClear = true;
     renderSubmitMs = performance.now() - renderStarted;
     renderFrames++;
@@ -685,13 +708,15 @@ export async function createWatchTryOn(canvas) {
       stopCamera();
       cancelAnimationFrame(raf);
       document.removeEventListener("visibilitychange", onVisibility);
-      hands?.close(); arm?.close(); controls.dispose();
-      liveModelLod?.dispose();
+      hands?.close(); arm?.close();
+      controls.removeEventListener?.("change", invalidate);
+      controls.dispose();
       disposeObject(modelMount);
       disposeObject(axes);
       skinOcclusion.dispose();
       disposeObject(background);
       environment.dispose();
+      gpuTimer.dispose();
       renderer.dispose();
     },
   };

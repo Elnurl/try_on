@@ -162,6 +162,24 @@ test("tolerates moderate boundary noise without changing input", () => {
   }
 });
 
+test("isolated interior mask pinholes do not change fitted width or paint over input", () => {
+  for (const float of [false, true]) {
+    const a = makeMask({ float });
+    const before = check(a);
+    for (const y of [94, 102, 110, 118, 126]) a.mask[y * a.width + 120] = 0;
+    const pixels = a.mask.slice();
+    const after = check(a);
+    near(after.width, before.width, .01);
+    near(after.center[0], before.center[0], .01);
+    assert.deepEqual(a.mask, pixels, "measurement must not invent skin in shader input");
+  }
+});
+
+test("a full background split is not mistaken for an isolated missing pixel", () => {
+  const a = makeMask({ predicate: (x) => Math.abs(x - 120) <= 20 && x !== 120 });
+  assert.equal(measure(a), null);
+});
+
 test("returns null for malformed and degenerate inputs", () => {
   const a = makeMask();
   for (const options of [
