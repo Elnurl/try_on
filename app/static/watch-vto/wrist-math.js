@@ -92,6 +92,17 @@ export function estimateWrist(hand, forearm, {
     if (arm) along = arm;
   }
   if (!along) return null;
+  const imageIndex = sub(project(lm[5]), wrist), imagePinky = sub(project(lm[17]), wrist);
+  const signedArea = cross(imageIndex, imagePinky)[2];
+  const areaQuality = Math.abs(signedArea) / Math.max(length(imageIndex) * length(imagePinky), 1e-8);
+  const imageDorsalZ = signedArea * (handedness === "Left" ? 1 : -1) * (mirror ? -1 : 1);
+  // If the visible palm triangle is unambiguous, its winding determines which
+  // side faces the camera. Do not let a noisy world frame put the clasp on top
+  // of a clearly visible back-of-hand. Edge-on views still use full 3D rotation.
+  if (areaQuality > 0.25 && imageDorsalZ * basis.z[2] < 0) {
+    basis.x = mul(basis.x, -1);
+    basis.z = mul(basis.z, -1);
+  }
   // Use visible arm direction for screen roll. Learned world coordinates can
   // disagree with the actual image; retain their depth/tilt, not that roll error.
   if (Math.hypot(basis.y[0], basis.y[1]) > 0.15) {

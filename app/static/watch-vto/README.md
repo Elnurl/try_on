@@ -8,7 +8,9 @@ Open `/watch` through the existing FastAPI app. Camera access requires HTTPS
 
 1. Upload a self-contained GLB 2.0 watch, with the strap already in its worn
    shape. The renderer does not bend an open strap or change its topology.
-2. In the seller panel, enable axes and rotate the model so **+Y** is the
+2. The importer attempts to infer the empty strap axis and the outward dial
+   surface separately. Supported models are aligned automatically. For a
+   manual correction, enable axes in the seller panel and rotate so **+Y** is the
    forearm / strap-hole axis, **+Z** points out through the dial, and **X**
    spans the wrist. Drag the preview to inspect all sides.
 3. Set the physical size of the **entire model along X**, in millimeters.
@@ -28,8 +30,14 @@ Open `/watch` through the existing FastAPI app. Camera access requires HTTPS
    deliberately not exported or saved as a product property.
 
 A buyer uploads the prepared GLB and opens either camera. Settings are loaded
-automatically. Old GLBs without metadata still load and expose the setup panel.
+automatically. Old GLBs without metadata still load; models that cannot be
+aligned confidently expose the setup panel.
 No video or selected GLB is uploaded to the server by this page.
+Profiles carry `alignmentVersion: 1` after inference. Legacy embedded/local
+rotations are migrated once when an inferred alignment exists; unrelated size,
+offset and fit settings are preserved. Later deliberate manual adjustments and
+exported aligned profiles are not overwritten. Reset restores the model's
+inferred/imported default rather than an arbitrary identity rotation.
 
 ## Tracking and rendering
 
@@ -38,12 +46,16 @@ No video or selected GLB is uploaded to the server by this page.
 - Screen roll is aligned to the visible wrist/forearm direction while retaining
   the world frame's out-of-plane tilt. Local corrections saved for the exact
   file override its embedded profile on subsequent loads in that browser.
+- An unambiguous projected palm triangle disambiguates front/back when the
+  world frame has the opposite normal sign. This works for palm-up and dorsal
+  views, including mirrored cameras; edge-on frames retain their 3D estimate.
 - Several palm segments avoid relying on a width that collapses edge-on.
   Camera background and landmarks share the same cover-crop and mirror math.
 - Palm-bone lengths are calibrated over the first 12 valid frames per hand and
   held fixed for that camera session. A weighted median across segments rejects
   scale outliers while still allowing distance-to-camera changes.
-- On model/orientation changes, ray inspection locates a supported empty strap
+- On model/orientation changes, a planar mesh section plus axial ray checks
+  locate a supported empty strap
   opening, independently of dial/crown bounding-box bias. Solid or unsupported
   shapes fall back to manual fitting. With `autoFit` enabled (default), the
   opening center stays at the wrist anchor and its depth follows the wrist
@@ -78,9 +90,12 @@ Node 24 (or Node 22.15+ with `node:module.registerHooks`) is used for tests:
 ```powershell
 python -c "from app.vendor_assets import ensure_three; ensure_three()"
 node --test tests/watch-vto.test.mjs tests/watch-engine.test.mjs
+node tools/inspect_watch_glb.mjs "path/to/watch.glb" auto
 ```
 
 The math / GLB tests are dependency-free. Engine integration tests use the real
 vendored Three.js math and GLTFLoader, with GPU rendering, DOM, inference and
 camera boundaries stubbed. They do **not** certify visual quality or real
 MediaPipe performance on a phone.
+The optional asset diagnostic loads only local geometry (textures omitted), then
+checks the inferred strap opening and outward case. It does not upload the file.

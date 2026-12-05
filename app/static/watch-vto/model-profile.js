@@ -9,6 +9,7 @@ export const DEFAULT_PROFILE = Object.freeze({
   wristDepthRatio: 0.65,
   offsetMm: 0,
   autoFit: true,
+  alignmentVersion: 0,
 });
 const MAGIC = 0x46546c67;
 const JSON_CHUNK = 0x4e4f534a;
@@ -36,11 +37,22 @@ export function validateProfile(value) {
       result[key] = v;
     }
   }
-  if (result.modelWidthMm < 10 || result.modelWidthMm > 200 ||
+  if (result.modelWidthMm < 1 || result.modelWidthMm > 200 ||
+      ![0, 1].includes(result.alignmentVersion) ||
       (result.wristWidthMm !== 0 && (result.wristWidthMm < 25 || result.wristWidthMm > 120)) ||
       result.wristDepthRatio < 0.3 || result.wristDepthRatio > 1 ||
       Math.abs(result.offsetMm) > 60) throw new Error("Model ölçüləri icazə verilən həddə deyil.");
   return result;
+}
+
+export function resolveModelProfile(loaded, saved) {
+  const current = validateProfile(loaded);
+  if (!saved) return current;
+  const previous = validateProfile(saved);
+  if (previous.alignmentVersion === 0 && current.alignmentVersion === 1) {
+    return { ...previous, rotation: current.rotation, pivot: current.pivot, alignmentVersion: 1 };
+  }
+  return previous;
 }
 
 function readGlb(buffer) {

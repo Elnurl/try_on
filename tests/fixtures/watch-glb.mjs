@@ -44,7 +44,7 @@ export function makeGlb(extra = {}, geometry = {}) {
   return buffer;
 }
 
-export function makeBraceletGlb() {
+export function makeBraceletGlb(extra = {}) {
   const vertices = [], faces = [], segments = 64, tube = 12;
   for (let i = 0; i < segments; i++) {
     for (let j = 0; j < tube; j++) {
@@ -61,7 +61,7 @@ export function makeBraceletGlb() {
   vertices.push(-0.15, -0.06, 0.55, 0.15, -0.06, 0.55, 0.15, 0.06, 0.55, -0.15, 0.06, 0.55,
     -0.15, -0.06, 0.7, 0.15, -0.06, 0.7, 0.15, 0.06, 0.7, -0.15, 0.06, 0.7);
   faces.push(...[0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5].map((v) => v + base));
-  return makeGlb({}, { positions: new Float32Array(vertices), indices: new Uint16Array(faces) });
+  return makeGlb(extra, { positions: new Float32Array(vertices), indices: new Uint16Array(faces) });
 }
 
 export function makeHand(angle = 0, mirrorWorld = false) {

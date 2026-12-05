@@ -1,5 +1,5 @@
-import { createWatchTryOn } from "./watch-engine.js?v=22";
-import { DEFAULT_PROFILE, inspectGlb, prepareGlb, validateProfile } from "./model-profile.js?v=22";
+import { createWatchTryOn } from "./watch-engine.js?v=23";
+import { DEFAULT_PROFILE, inspectGlb, prepareGlb, validateProfile, resolveModelProfile } from "./model-profile.js?v=23";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("view");
@@ -57,6 +57,7 @@ function readForm() {
     wristDepthRatio: Number($("depth").value) / 100,
     offsetMm: Number($("offset").value),
     autoFit: $("autoFit").checked,
+    alignmentVersion: engine?.getProfile().alignmentVersion || 0,
   });
 }
 function fillForm(profile) {
@@ -148,17 +149,19 @@ $("file").addEventListener("change", async () => {
     filename = file.name;
     fileHash = hash;
     const saved = restoreLocal(hash);
-    const profile = saved || embedded || result.profile;
+    const profile = resolveModelProfile(result.profile, saved);
     engine.configure(profile);
     fillForm(profile);
     updateFitState();
     $("empty").hidden = true;
     $("fileName").textContent = `${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} MB`;
-    const prepared = !!embedded || !!saved;
+    const prepared = !!embedded || !!saved || profile.alignmentVersion === 1;
     $("setup").open = !prepared;
     $("axes").checked = !prepared;
     engine.setOptions({ showAxes: !prepared });
-    $("modelState").textContent = prepared
+    $("modelState").textContent = profile.alignmentVersion === 1 && (!saved || saved.alignmentVersion === 0)
+      ? "Kəmərin oxu və siferblatın istiqaməti modeldən avtomatik müəyyən edildi. Kameranı açıb yoxla."
+      : prepared
       ? "Model ayarları tətbiq edildi. Kameranı açıb saatı sına."
       : "Bu model hələ hazırlanmayıb. İstiqaməti, dəliyin mərkəzini və fiziki eni bir dəfə qur.";
   } catch (error) {
@@ -200,7 +203,7 @@ $("axes").addEventListener("change", () => engine?.setOptions({ showAxes: $("axe
 $("hand").addEventListener("change", () => engine?.setOptions({ hand: $("hand").value }));
 $("forearm").addEventListener("change", () => engine?.setOptions({ useForearm: $("forearm").checked }));
 $("reset").addEventListener("click", () => {
-  fillForm(validateProfile(DEFAULT_PROFILE));
+  fillForm(engine?.getDefaultProfile() || validateProfile(DEFAULT_PROFILE));
   applyForm();
 });
 $("save").addEventListener("click", () => {

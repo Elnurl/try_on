@@ -382,3 +382,28 @@ test("phone camera rotation recomputes video crop even if canvas dimensions stay
     near(texture.offset.y, (1 - 0.421875) / 2);
   } finally { s.engine.dispose(); }
 });
+test("import aligns the bracelet hole AND dial face, not just the first visible axis", async () => {
+  const s = await setup();
+  try {
+    // Hole points along X and dial along -Y in the source file.
+    const raw = makeBraceletGlb({ nodes: [{ mesh: 0, rotation: [0.5, 0.5, -0.5, 0.5] }] });
+    const result = await s.engine.setModel(raw);
+    assert.equal(result.profile.alignmentVersion, 1);
+    assert.equal(s.engine.hasOpening(), true);
+    s.tick(1000);
+    s.watch().updateMatrixWorld(true);
+    const mount = s.watch().children.find((n) => n.type === "Group");
+    const mesh = mount.children[0].children[0];
+    const forward = new mount.position.constructor(0, 0, 1).transformDirection(mesh.matrixWorld);
+    const along = new mount.position.constructor(0, 1, 0).transformDirection(mesh.matrixWorld);
+    assert.ok(forward.z > 0.99, "dial faces outward +Z");
+    assert.ok(Math.abs(along.y) > 0.99, "strap-hole axis follows forearm Y");
+    const defaultProfile = s.engine.getDefaultProfile();
+    s.engine.rotateModel(90);
+    s.engine.configure(defaultProfile);
+    assert.deepEqual(s.engine.getProfile(), result.profile, "reset retains the inferred alignment");
+    const prepared = prepareGlb(raw, result.profile);
+    await s.engine.setModel(prepared);
+    assert.deepEqual(s.engine.getProfile(), result.profile, "aligned exported profile is not rotated again");
+  } finally { s.engine.dispose(); }
+});

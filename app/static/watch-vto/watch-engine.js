@@ -4,9 +4,9 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { createHandTracker } from "./hand-tracker.js?v=20";
 import { createArmTracker } from "./arm-tracker.js?v=20";
-import { coverTransform, estimateWrist, smoothingAlpha, clamp, createAnatomyCalibration } from "./wrist-math.js?v=22";
-import { DEFAULT_PROFILE, inspectGlb, validateProfile } from "./model-profile.js?v=22";
-import { detectBraceletOpening } from "./bracelet-fit.js?v=22";
+import { coverTransform, estimateWrist, smoothingAlpha, clamp, createAnatomyCalibration } from "./wrist-math.js?v=23";
+import { DEFAULT_PROFILE, inspectGlb, validateProfile } from "./model-profile.js?v=23";
+import { detectBraceletOpening, inferWatchAlignment } from "./bracelet-fit.js?v=23";
 
 function disposeObject(object) {
   const geometries = new Set(), materials = new Set(), textures = new Set();
@@ -18,7 +18,12 @@ function disposeObject(object) {
       for (const value of Object.values(material)) if (value?.isTexture) textures.add(value);
     }
   });
-  textures.forEach((v) => v.dispose());
+  const images = new Set();
+  textures.forEach((v) => {
+    if (typeof v.image?.close === "function") images.add(v.image);
+    v.dispose();
+  });
+  images.forEach((image) => image.close());
   materials.forEach((v) => v.dispose());
   geometries.forEach((v) => v.dispose());
 }
@@ -69,6 +74,7 @@ export async function createWatchTryOn(canvas) {
 
   let width = 1, height = 1, mode = "idle", status = "idle", disposed = false;
   let modelMount = null, profile = validateProfile(DEFAULT_PROFILE);
+  let defaultProfile = validateProfile(DEFAULT_PROFILE);
   let modelSize = new THREE.Vector3(1, 1, 1);
   let opening = null, openingKey = "";
   const anatomyByHand = new Map();
@@ -190,8 +196,9 @@ export async function createWatchTryOn(canvas) {
     const oldStatus = status;
     setStatus("loading-model");
     let gltf;
+    let alignment = null;
     try {
-      gltf = await new GLTFLoader().parseAsync(buffer.slice(0), "");
+      gltf = await new GLTFLoader().parseAsync(buffer, "");
       if (disposed || generation !== modelGeneration) {
         disposeObject(gltf.scene);
         return null;
@@ -201,6 +208,7 @@ export async function createWatchTryOn(canvas) {
       if (box.isEmpty() || ![size.x, size.y, size.z].every(Number.isFinite) || Math.min(size.x, size.y, size.z) < 1e-8) {
         throw new Error("Həcmli, etibarlı saat modeli tələb olunur.");
       }
+      if (embedded?.alignmentVersion !== 1) alignment = inferWatchAlignment(gltf.scene);
     } catch (error) {
       if (gltf) disposeObject(gltf.scene);
       if (!disposed && generation === modelGeneration) setStatus(oldStatus);
@@ -228,7 +236,11 @@ export async function createWatchTryOn(canvas) {
     camera.position.set(0, 0, 600);
     controls.target.set(0, 0, 0);
     controls.update();
-    configure(embedded || DEFAULT_PROFILE);
+    configure({
+      ...(embedded || DEFAULT_PROFILE),
+      ...(alignment ? { rotation: alignment.rotation, pivot: [0, 0, 0], alignmentVersion: 1 } : {}),
+    });
+    defaultProfile = validateProfile(profile);
     setStatus(embedded ? "prepared" : "model-ready");
     return { profile: validateProfile(profile), prepared: !!embedded };
   }
@@ -496,6 +508,7 @@ export async function createWatchTryOn(canvas) {
   return {
     setModel, configure, rotateModel, startCamera, stopCamera, setOptions, resize,
     getProfile: () => validateProfile(profile),
+    getDefaultProfile: () => validateProfile(defaultProfile),
     hasOpening: () => !!opening,
     getStatus: () => ({ status, mode }),
     dispose() {

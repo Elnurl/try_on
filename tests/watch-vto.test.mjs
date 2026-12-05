@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_PROFILE, inspectGlb, prepareGlb, validateProfile } from "../app/static/watch-vto/model-profile.js";
+import { DEFAULT_PROFILE, inspectGlb, prepareGlb, validateProfile, resolveModelProfile } from "../app/static/watch-vto/model-profile.js";
 import { coverTransform, imagePoint, wristBasis, estimateWrist, smoothingAlpha, createAnatomyCalibration } from "../app/static/watch-vto/wrist-math.js";
 import { makeGlb, makeHand } from "./fixtures/watch-glb.mjs";
 
@@ -53,6 +53,17 @@ test("both anatomical hands place dial on the dorsal side", () => {
     assert.ok(wristBasis(h.worldLandmarks, h.handedness).z[2] > 0.9);
   }
 });
+for (const mirror of [false, true]) {
+  for (const palmUp of [false, true]) {
+    test(`clear image winding corrects a flipped world normal (mirror=${mirror}, palmUp=${palmUp})`, () => {
+      const hand = makeHand(palmUp ? Math.PI : 0);
+      hand.worldLandmarks = hand.worldLandmarks.map((p) => ({ ...p, x: -p.x }));
+      const pose = estimateWrist(hand, null, { ...poseOptions, mirror });
+      assert.ok(palmUp ? pose.basis.z[2] < -0.9 : pose.basis.z[2] > 0.9);
+      near(dot(cross(pose.basis.x, pose.basis.y), pose.basis.z), 1);
+    });
+  }
+}
 test("scale stays stable when the palm turns edge-on", () => {
   const frontal = estimateWrist(makeHand(0), null, poseOptions);
   const edge = estimateWrist(makeHand(Math.PI / 2), null, poseOptions);
@@ -128,9 +139,20 @@ test("profiles clone arrays and reject non-finite/out-of-range input", () => {
   const a = validateProfile(DEFAULT_PROFILE);
   a.rotation[0] = 90;
   assert.equal(DEFAULT_PROFILE.rotation[0], 0);
-  for (const changes of [{ version: 2 }, { autoFit: "yes" }, { modelWidthMm: 0 }, { wristWidthMm: 200 }, { pivot: [0, NaN, 0] }, { rotation: [0, 0] }, { wristDepthRatio: 2 }]) {
+  for (const changes of [{ version: 2 }, { alignmentVersion: 2 }, { autoFit: "yes" }, { modelWidthMm: 0 }, { wristWidthMm: 200 }, { pivot: [0, NaN, 0] }, { rotation: [0, 0] }, { wristDepthRatio: 2 }]) {
     assert.throws(() => validateProfile({ ...DEFAULT_PROFILE, ...changes }));
   }
+});
+test("legacy local rotations migrate once while preserving other product settings", () => {
+  const aligned = { ...DEFAULT_PROFILE, rotation: [0, 33, 90], alignmentVersion: 1 };
+  const legacy = { ...DEFAULT_PROFILE, rotation: [0, 0, 90], pivot: [0.1, 0, 0], offsetMm: -8 };
+  const fixed = resolveModelProfile(aligned, legacy);
+  assert.deepEqual(fixed.rotation, aligned.rotation);
+  assert.equal(fixed.offsetMm, -8);
+  assert.equal(fixed.alignmentVersion, 1);
+  assert.deepEqual(legacy.rotation, [0, 0, 90], "input metadata not mutated");
+  const manual = { ...fixed, rotation: [0, 45, 90] };
+  assert.deepEqual(resolveModelProfile(aligned, manual), manual, "subsequent deliberate corrections are respected");
 });
 test("unprepared legacy GLB is accepted; prepared GLB carries its setup", () => {
   const raw = makeGlb();
