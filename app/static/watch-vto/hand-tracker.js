@@ -1,12 +1,13 @@
-/**
- * MediaPipe Hand Landmarker — self-hosted.
- * VIDEO-only, synchronous inference: no mode changes or overlapping promises.
- */
+import { createWorkerTracker, createInlineTracker } from "./vision-pipeline.js?v=24";
+import { bodySkinIndex, copySkinMask, closeSegmentation } from "./skin-mask.js?v=24";
+
+// Both paths pair inference with the exact displayed frame.
 const MODULE = "/static/vendor/mediapipe/vision_bundle.mjs";
 const WASM_BASE = "/static/vendor/mediapipe/wasm";
 const MODEL_URL = "/static/vendor/mediapipe/hand_landmarker.task";
 
 export async function createHandTracker() {
+  try { return await createWorkerTracker(); } catch { /* Older browsers use inline inference. */ }
   const mp = await import(MODULE);
   const vision = await mp.FilesetResolver.forVisionTasks(WASM_BASE);
 
@@ -15,9 +16,9 @@ export async function createHandTracker() {
       baseOptions: { modelAssetPath: MODEL_URL, delegate },
       runningMode: "VIDEO",
       numHands: 2,
-      minHandDetectionConfidence: 0.6,
-      minHandPresenceConfidence: 0.6,
-      minTrackingConfidence: 0.6,
+      minHandDetectionConfidence: 0.5,
+      minHandPresenceConfidence: 0.5,
+      minTrackingConfidence: 0.5,
     });
 
   let landmarker;
@@ -27,22 +28,15 @@ export async function createHandTracker() {
     landmarker = await build("CPU");
   }
 
-  return {
-    detectVideo(video, timestampMs) {
-      const result = landmarker.detectForVideo(video, timestampMs);
-      return (result.landmarks || []).map((landmarks, i) => ({
-        landmarks,
-        worldLandmarks: result.worldLandmarks?.[i],
-        handedness: (result.handednesses || result.handedness)?.[i]?.[0]?.categoryName || "Right",
-        score: (result.handednesses || result.handedness)?.[i]?.[0]?.score || 0,
-      }));
-    },
-    close() {
-      try {
-        landmarker.close();
-      } catch {
-        /* ignore */
-      }
-    },
-  };
+  let segmenter = null;
+  try {
+    segmenter = await mp.ImageSegmenter.createFromOptions(vision, {
+      baseOptions: {
+        modelAssetPath: "/static/vendor/mediapipe/selfie_multiclass_256x256.tflite", delegate: "CPU",
+      },
+      runningMode: "VIDEO", outputCategoryMask: true, outputConfidenceMasks: false,
+    });
+  } catch { /* No invented cylinder when the real mask is unavailable. */ }
+  return createInlineTracker(landmarker, segmenter, copySkinMask, closeSegmentation,
+    bodySkinIndex(segmenter?.getLabels()), segmenter ? "" : "Real qol maskası açıla bilmədi.");
 }

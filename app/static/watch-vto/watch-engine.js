@@ -2,11 +2,14 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { createHandTracker } from "./hand-tracker.js?v=20";
-import { createArmTracker } from "./arm-tracker.js?v=20";
-import { coverTransform, estimateWrist, smoothingAlpha, clamp, createAnatomyCalibration } from "./wrist-math.js?v=23";
+import { createHandTracker } from "./hand-tracker.js?v=24";
+import { createArmTracker } from "./arm-tracker.js?v=24";
+import { coverTransform, estimateWrist, createAnatomyCalibration } from "./wrist-math.js?v=23";
 import { DEFAULT_PROFILE, inspectGlb, validateProfile } from "./model-profile.js?v=23";
 import { detectBraceletOpening, inferWatchAlignment } from "./bracelet-fit.js?v=23";
+import { createSkinOcclusion } from "./skin-occlusion.js?v=24";
+import { fitObservedForearm } from "./contour-fit.js?v=24";
+import { createPoseFilter } from "./pose-filter.js?v=24";
 
 function disposeObject(object) {
   const geometries = new Set(), materials = new Set(), textures = new Set();
@@ -30,7 +33,8 @@ function disposeObject(object) {
 
 export async function createWatchTryOn(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
-  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  const pixelRatio = Math.min(devicePixelRatio || 1, 2);
+  renderer.setPixelRatio(pixelRatio);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.1;
@@ -59,13 +63,8 @@ export async function createWatchTryOn(canvas) {
   axes.renderOrder = 5;
   watch.add(axes);
   watch.visible = false;
-  const occluder = new THREE.Mesh(
-    new THREE.CylinderGeometry(1, 1, 1, 48),
-    new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true, side: THREE.DoubleSide }),
-  );
-  occluder.renderOrder = -1;
-  occluder.visible = false;
-  scene.add(occluder);
+  const skinOcclusion = createSkinOcclusion();
+  const poseFilter = createPoseFilter();
   const controls = new OrbitControls(camera, canvas);
   controls.enablePan = false;
   controls.enableDamping = true;
@@ -78,11 +77,12 @@ export async function createWatchTryOn(canvas) {
   let modelSize = new THREE.Vector3(1, 1, 1);
   let opening = null, openingKey = "";
   const anatomyByHand = new Map();
-  let video = null, videoTexture = null, mirror = false;
+  let video = null, videoTexture = null, mirror = false, presented = null, presentationContext = null;
   let videoSize = "";
   let hands = null, handsPromise = null, arm = null, armPromise = null;
   let cameraGeneration = 0, modelGeneration = 0, raf = 0;
-  let lastVideoTime = -1, lastSeen = -Infinity, lastPoseAt = 0, lastArmAt = -Infinity;
+  let lastVideoTime = -1, lastSeen = -Infinity, lastArmAt = -Infinity;
+  let lastRawPose = null, lastPacketAt = -Infinity, lastWarning = "";
   let lastTimestamp = 0, lastMetrics = 0, frames = 0;
   let cachedArm = null, selected = null, hasPose = false, trackingErrors = 0;
   let options = { hand: "auto", useForearm: false, showAxes: false };
@@ -107,7 +107,8 @@ export async function createWatchTryOn(canvas) {
     return { planeW: h * width / height, planeH: h };
   }
   function crop() {
-    return coverTransform(video?.videoWidth || width, video?.videoHeight || height, width, height);
+    return coverTransform(presented?.width || video?.videoWidth || width,
+      presented?.height || video?.videoHeight || height, width, height);
   }
   function updateVideoCrop() {
     if (!videoTexture) return;
@@ -166,6 +167,7 @@ export async function createWatchTryOn(canvas) {
     }
     profile = next;
     hasPose = false;
+    poseFilter.reset();
     if (mode === "preview") framePreview();
   }
   function rotateModel(degrees) {
@@ -223,6 +225,7 @@ export async function createWatchTryOn(canvas) {
     opening = null;
     openingKey = "";
     modelMount.add(gltf.scene);
+    skinOcclusion.install(gltf.scene);
     watch.add(modelMount);
     modelMount.traverse((node) => {
       if (node.isMesh) {
@@ -252,6 +255,8 @@ export async function createWatchTryOn(canvas) {
     }
     videoTexture?.dispose();
     videoTexture = null;
+    presented = null;
+    presentationContext = null;
     videoSize = "";
     bgMaterial.map = null;
     bgMaterial.color.set(0x111820);
@@ -261,9 +266,12 @@ export async function createWatchTryOn(canvas) {
     cameraGeneration++;
     releaseVideo();
     hasPose = false;
+    poseFilter.reset();
+    hands?.discardFrames?.();
+    lastRawPose = null;
     selected = null;
     cachedArm = null;
-    occluder.visible = false;
+    skinOcclusion.setMask(null);
     mode = modelMount ? "preview" : "idle";
     controls.enabled = true;
     camera.position.set(0, 0, 600);
@@ -281,6 +289,7 @@ export async function createWatchTryOn(canvas) {
     return handsPromise;
   }
   function ensureArm() {
+    if (hands?.submitFrame && !hands.inline) return;
     if (arm || armPromise || !options.useForearm) return;
     armPromise = createArmTracker().then((tracker) => {
       if (disposed) tracker.close();
@@ -300,6 +309,7 @@ export async function createWatchTryOn(canvas) {
     try {
       await ensureHands();
       if (disposed || generation !== cameraGeneration) return false;
+      if (hands.warning) emit("watch-warning", { message: hands.warning });
       setStatus("camera");
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
@@ -323,7 +333,13 @@ export async function createWatchTryOn(canvas) {
         if (video === candidate) stopCamera();
       }, { once: true });
       mirror = (stream.getVideoTracks()[0].getSettings().facingMode || facingMode) === "user";
-      videoTexture = new THREE.VideoTexture(video);
+      if (hands.submitFrame) {
+        presented = document.createElement("canvas");
+        presented.width = Math.max(1, video.videoWidth);
+        presented.height = Math.max(1, video.videoHeight);
+        presentationContext = presented.getContext("2d", { alpha: false });
+        videoTexture = new THREE.CanvasTexture(presented);
+      } else videoTexture = new THREE.VideoTexture(video);
       videoTexture.colorSpace = THREE.SRGBColorSpace;
       bgMaterial.map = videoTexture;
       bgMaterial.color.set(0xffffff);
@@ -335,6 +351,8 @@ export async function createWatchTryOn(canvas) {
       watch.visible = false;
       lastVideoTime = -1;
       lastSeen = -Infinity;
+      lastPacketAt = -Infinity;
+      lastWarning = "";
       lastArmAt = -Infinity;
       lastMetrics = performance.now();
       frames = 0;
@@ -349,15 +367,15 @@ export async function createWatchTryOn(canvas) {
       throw error;
     }
   }
-  function chooseHand(detections, now) {
+  function chooseHand(detections) {
     let candidates = detections;
     if (options.hand !== "auto") candidates = candidates.filter((h) => h.handedness === options.hand);
     if (!candidates.length) return null;
-    if (selected && now - lastSeen < 700) {
-      // Do not jump to the other wrist while the tracked one is briefly hidden.
+    if (selected) {
+      // Remain locked to this wrist until camera/hand selection is reset.
       candidates = candidates.filter((h) => h.handedness === selected.handedness);
       candidates.sort((a, b) => distance(a) - distance(b));
-      if (!candidates.length || distance(candidates[0]) > 0.3) return null;
+      if (!candidates.length) return null;
     } else candidates.sort((a, b) => b.score - a.score);
     return candidates[0];
     function distance(hand) {
@@ -377,22 +395,14 @@ export async function createWatchTryOn(canvas) {
     // Keep XY equal so the dial stays round. Adjust only bracelet depth to the
     // wrist ellipse; a uniformly scaled circular strap otherwise hangs below it.
     const depthFactor = fit ? profile.wristDepthRatio * opening.radiusX / opening.radiusZ : 1;
-    const dt = Math.min((now - lastPoseAt) / 1000, 0.2);
-    // Time-based, adaptive filters work at both 15 and 60 FPS. Fast motion
-    // reduces lag; slow motion gets stronger jitter suppression.
-    if (hasPose) {
-      const speed = position.distanceTo(targetPos) / Math.max(dt, 0.001);
-      const a = smoothingAlpha(dt, speed > wristSize * 2 ? 0.025 : 0.065);
-      position.lerp(targetPos, a);
-      rotation.slerp(targetQuat, smoothingAlpha(dt, 0.045));
-      // Clamp only scale outliers, never genuine wrist rotation.
-      scale.model = THREE.MathUtils.lerp(scale.model, clamp(targetScale, scale.model * 0.8, scale.model * 1.25), smoothingAlpha(dt, 0.12));
-      scale.wrist = THREE.MathUtils.lerp(scale.wrist, clamp(wristSize, scale.wrist * 0.8, scale.wrist * 1.25), smoothingAlpha(dt, 0.12));
-    } else {
-      position.copy(targetPos); rotation.copy(targetQuat);
-      scale.model = targetScale; scale.wrist = wristSize;
-    }
-    lastPoseAt = now;
+    const filtered = poseFilter.update({
+      position: targetPos.toArray(), rotation: targetQuat.toArray(), size: wristSize,
+    }, now);
+    if (!filtered || !filtered.accepted) return false;
+    position.fromArray(filtered.position);
+    rotation.fromArray(filtered.rotation);
+    scale.model = targetScale * filtered.size / wristSize;
+    scale.wrist = filtered.size;
     hasPose = true;
     watch.position.copy(position);
     watch.quaternion.copy(rotation);
@@ -406,46 +416,54 @@ export async function createWatchTryOn(canvas) {
     }
     watch.visible = true;
     axes.visible = options.showAxes;
-    occluder.position.copy(position);
-    occluder.quaternion.copy(rotation);
-    occluder.scale.set(scale.wrist * 0.49, scale.wrist * 1.65, scale.wrist * 0.49 * profile.wristDepthRatio);
-    occluder.visible = true;
+    skinOcclusion.setView(crop(), mirror, width * pixelRatio, height * pixelRatio,
+      600 - position.z, scale.wrist * 0.015);
+    return true;
   }
-  function processFrame(now) {
+  function processFrame(now, packet = null) {
     let pose = null;
     try {
-      const detections = hands.detectVideo(video, Math.max(now, lastTimestamp + 0.01));
-      lastTimestamp = Math.max(now, lastTimestamp + 0.01);
-      const hand = chooseHand(detections, now);
+      if (packet?.error) throw new Error(packet.error);
+      const timestamp = packet?.timestamp ?? Math.max(now, lastTimestamp + 0.01);
+      const detections = packet?.hands || hands.detectVideo(video, timestamp);
+      lastTimestamp = timestamp;
+      lastPacketAt = now;
+      skinOcclusion.setMask(packet?.skin);
+      if (packet?.warning && packet.warning !== lastWarning) {
+        lastWarning = packet.warning;
+        emit("watch-warning", { message: packet.warning });
+      }
+      const hand = chooseHand(detections);
       if (hand) {
-        if (options.useForearm && arm && now - lastArmAt >= 125) {
+        if ((!packet || hands.inline) && options.useForearm && arm && now - lastArmAt >= 125) {
           lastArmAt = now;
           try {
-            cachedArm = arm.detectForearm(video, lastTimestamp, hand.landmarks[0]);
+            cachedArm = arm.detectForearm(packet?.frame || video, lastTimestamp, hand.landmarks[0]);
           } catch {
             cachedArm = null;
             options.useForearm = false;
             emit("watch-warning", { forearmDisabled: true, message: "Dirsək izləməsi dayandı; əl izləməsi davam edir." });
           }
         }
-        let forearm = options.useForearm && now - lastArmAt < 220 ? cachedArm : null;
+        let forearm = packet?.forearm || (options.useForearm && now - lastArmAt < 220 ? cachedArm : null);
         if (forearm && Math.hypot(forearm.wrist.x - hand.landmarks[0].x, forearm.wrist.y - hand.landmarks[0].y) > 0.12) forearm = null;
         if (!anatomyByHand.has(hand.handedness)) anatomyByHand.set(hand.handedness, createAnatomyCalibration());
         const anatomy = anatomyByHand.get(hand.handedness).update(hand);
-        pose = estimateWrist(hand, forearm, { crop: crop(), mirror, ...planeSize(), anatomy });
-        if (pose) {
-          // A long gap starts a fresh filter instead of interpolating across arms.
-          if (now - lastSeen > 220) hasPose = false;
-          place(pose, now);
+        const view = { crop: crop(), mirror, ...planeSize(), depthRatio: profile.wristDepthRatio };
+        pose = estimateWrist(hand, forearm, { ...view, anatomy });
+        pose = fitObservedForearm(pose, packet?.skin, view);
+        if (pose && place(pose, timestamp)) {
+          lastRawPose = pose;
           selected = { handedness: hand.handedness, x: hand.landmarks[0].x, y: hand.landmarks[0].y };
           lastSeen = now;
-          setStatus(forearm ? "hand-arm" : "hand");
-        }
+          setStatus(pose.contour ? "hand-arm" : "hand");
+        } else pose = null;
       }
       trackingErrors = 0;
     } catch (error) {
       trackingErrors++;
-      if (trackingErrors >= 3) {
+      if (packet?.fatal || trackingErrors >= 3) {
+        if (packet?.fatal) { hands = null; handsPromise = null; }
         stopCamera();
         setStatus("error", `İzləmə dayandı: ${error.message || error}`);
         return;
@@ -453,12 +471,24 @@ export async function createWatchTryOn(canvas) {
     }
     if (!pose) {
       const age = now - lastSeen;
-      const hold = age <= 180 && hasPose;
+      // During a short hand dropout, follow observed skin rather than leaving
+      // the watch floating over the next camera frame.
+      if (age <= 320 && hasPose && lastRawPose && packet?.skin) {
+        const bridged = fitObservedForearm({ ...lastRawPose, contour: null }, packet.skin,
+          { crop: crop(), mirror, ...planeSize(), depthRatio: profile.wristDepthRatio });
+        if (bridged.contour && place(bridged, packet.timestamp)) {
+          lastRawPose = bridged;
+          pose = bridged;
+        }
+      }
+      const hold = hasPose && (!!pose || age <= 180);
       watch.visible = hold;
-      occluder.visible = hold;
-      if (!hold) hasPose = false;
       setStatus(hold ? "holding" : "no-hand");
     }
+    if (options.debugFrames) emit("watch-debug-frame", {
+      skin: packet?.skin, hands: packet?.hands?.length ?? null, contour: pose?.contour || null,
+      visible: watch.visible, anchor: position.toArray(), scale: scale.wrist,
+    });
     frames++;
     if (now - lastMetrics > 750) {
       emit("watch-metrics", { fps: Math.round(frames * 1000 / (now - lastMetrics)), handedness: selected?.handedness });
@@ -472,15 +502,32 @@ export async function createWatchTryOn(canvas) {
     const w = canvas.clientWidth || 640, h = canvas.clientHeight || 480;
     if (w !== width || h !== height) resize(w, h);
     if (mode === "live" && videoSize !== `${video.videoWidth}x${video.videoHeight}`) updateVideoCrop();
+    if (mode === "live" && hands?.takeFrame) {
+      const packet = hands.takeFrame();
+      if (packet) {
+        if (packet.frame) {
+          presented.width = packet.frame.width;
+          presented.height = packet.frame.height;
+          presentationContext.drawImage(packet.frame, 0, 0);
+          packet.frame.close?.();
+          videoTexture.needsUpdate = true;
+          updateVideoCrop();
+        }
+        processFrame(now, packet);
+      }
+    }
     if (mode === "live" && video?.readyState >= 2 && video.currentTime !== lastVideoTime) {
-      lastVideoTime = video.currentTime;
-      processFrame(now);
+      if (hands.submitFrame) {
+        if (hands.submitFrame(video, Math.max(now, lastTimestamp + 0.01),
+          { useForearm: options.useForearm })) lastVideoTime = video.currentTime;
+      } else {
+        lastVideoTime = video.currentTime;
+        processFrame(now);
+      }
     }
     // Frozen camera frames must not leave the watch pinned indefinitely.
-    if (mode === "live" && hasPose && now - lastSeen > 180) {
-      hasPose = false;
+    if (mode === "live" && hasPose && now - lastPacketAt > 700) {
       watch.visible = false;
-      occluder.visible = false;
       setStatus("no-hand");
     }
     if (mode !== "live") controls.update();
@@ -492,10 +539,17 @@ export async function createWatchTryOn(canvas) {
     renderer.autoClear = true;
   }
   function setOptions(value) {
+    const changedHand = value.hand !== undefined && value.hand !== options.hand;
     options = { ...options, ...value };
     axes.visible = options.showAxes;
-    selected = null;
-    hasPose = false;
+    if (changedHand) {
+      selected = null;
+      hasPose = false;
+      poseFilter.reset();
+      lastRawPose = null;
+      lastSeen = -Infinity;
+      watch.visible = false;
+    }
     cachedArm = null;
     ensureArm();
   }
@@ -510,6 +564,7 @@ export async function createWatchTryOn(canvas) {
     getProfile: () => validateProfile(profile),
     getDefaultProfile: () => validateProfile(defaultProfile),
     hasOpening: () => !!opening,
+    getWristAnchor: () => position.toArray(),
     getStatus: () => ({ status, mode }),
     dispose() {
       if (disposed) return;
@@ -521,7 +576,7 @@ export async function createWatchTryOn(canvas) {
       hands?.close(); arm?.close(); controls.dispose();
       disposeObject(modelMount);
       disposeObject(axes);
-      disposeObject(occluder);
+      skinOcclusion.dispose();
       disposeObject(background);
       environment.dispose();
       renderer.dispose();

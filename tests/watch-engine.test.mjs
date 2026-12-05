@@ -79,7 +79,11 @@ async function setup() {
   globalThis.cancelAnimationFrame = () => { state.next = null; };
   globalThis.document = Object.assign(new EventTarget(), {
     hidden: false,
-    createElement() {
+    createElement(type) {
+      if (type === "canvas") return {
+        width: 1, height: 1,
+        getContext: () => ({ drawImage(frame) { state.presentedFrame = frame; } }),
+      };
       const video = {
         readyState: 4, currentTime: 0, videoWidth: 1280, videoHeight: 720,
         srcObject: null,
@@ -164,6 +168,8 @@ test("each video frame is inferred once and brief loss holds for at most 180ms",
     assert.equal(s.engine.getStatus().status, "no-hand");
     s.detections = [makeHand(Math.PI)];
     s.tick(2300);
+    assert.equal(s.watch().visible, false, "a single flipped observation is not trusted");
+    s.tick(2340); s.tick(2380);
     assert.equal(s.watch().visible, true);
     assert.ok(s.watch().quaternion.y ** 2 > 0.9, "reacquired palm-up is not frozen facing camera");
   } finally { s.engine.dispose(); }
@@ -237,7 +243,7 @@ test("a frozen video stream expires the hold without rerunning inference", async
     await s.engine.setModel(makeGlb());
     await s.engine.startCamera();
     s.tick(2000);
-    s.tick(2300, false);
+    s.tick(2800, false);
     assert.equal(s.calls, 1);
     assert.equal(s.watch().visible, false);
     assert.equal(s.engine.getStatus().status, "no-hand");
@@ -269,7 +275,10 @@ test("automatic selection does not jump to the other wrist during a short loss",
     s.tick(2250);
     assert.equal(s.watch().visible, false);
     s.tick(2800);
-    assert.equal(s.watch().visible, true);
+    assert.equal(s.watch().visible, false, "a long loss does not switch wrists either");
+    s.engine.setOptions({ hand: "Left" });
+    s.tick(2900);
+    assert.equal(s.watch().visible, true, "an explicit hand selection releases the identity lock");
     s.engine.setOptions({ hand: "Right" });
     s.tick(3050);
     assert.equal(s.watch().visible, false);
@@ -319,7 +328,7 @@ test("dial-axis quarter turn preserves physical model size, pivot and existing t
     near(s.engine.getProfile().modelWidthMm, 96);
   } finally { s.engine.dispose(); }
 });
-test("direction correction works while tracking without rotating the forearm occluder", async () => {
+test("direction correction works while tracking without rotating the wrist frame", async () => {
   const s = await setup();
   try {
     await s.engine.setModel(makeGlb());
@@ -355,9 +364,11 @@ test("asymmetric case does not pull the bracelet hole off the wrist when turning
       const mount = watch.children.find((n) => n.type === "Group");
       const geometry = mount.children[0].children[0];
       const worldCenter = new mount.position.constructor(0, 0, 0.12).applyMatrix4(geometry.matrixWorld);
-      const occluder = s.renderer.scene.children.find((n) => n.geometry?.type === "CylinderGeometry");
-      assert.ok(worldCenter.distanceTo(occluder.position) < occluder.scale.x * 0.015,
-        `hole center error ${worldCenter.distanceTo(occluder.position)}; wrist radius ${occluder.scale.x}; actual ${worldCenter.toArray()}; expected ${occluder.position.toArray()}`);
+      const anchor = new mount.position.constructor(...s.engine.getWristAnchor());
+      assert.ok(worldCenter.distanceTo(anchor) < watch.scale.y * 0.01,
+        `hole center error ${worldCenter.distanceTo(anchor)}`);
+      assert.equal(s.renderer.scene.children.some((n) => n.geometry?.type === "CylinderGeometry"), false,
+        "a synthetic cylinder must never clip the strap");
       near(Math.abs(watch.scale.x), watch.scale.y);
       assert.ok(Math.abs(watch.scale.z / watch.scale.y - 0.65) < 0.01, "depth matches elliptical wrist without making dial oval");
     }
@@ -405,5 +416,81 @@ test("import aligns the bracelet hole AND dial face, not just the first visible 
     const prepared = prepareGlb(raw, result.profile);
     await s.engine.setModel(prepared);
     assert.deepEqual(s.engine.getProfile(), result.profile, "aligned exported profile is not rotated again");
+  } finally { s.engine.dispose(); }
+});
+
+test("processed camera frame, landmarks and real skin mask are presented atomically", async () => {
+  const s = await setup();
+  let packet = null, closes = 0, discarded = 0;
+  s.createHands = async () => ({
+    submitFrame() { return true; },
+    takeFrame() { const value = packet; packet = null; return value; },
+    discardFrames() { discarded++; packet?.frame?.close(); packet = null; },
+    close() {},
+  });
+  try {
+    await s.engine.setModel(makeGlb());
+    await s.engine.startCamera();
+    s.tick(2000);
+    assert.equal(s.watch().visible, false, "never put a new pose over an unmatched camera frame");
+    const bitmap = { width: 640, height: 360, close() { closes++; } };
+    packet = {
+      timestamp: 2000, frame: bitmap, hands: [makeHand()],
+      skin: { width: 64, height: 36, data: new Uint8Array(64 * 36).fill(255) },
+    };
+    s.tick(2040, false);
+    assert.equal(s.presentedFrame, bitmap);
+    assert.equal(closes, 1);
+    assert.equal(s.watch().visible, true);
+    const material = s.watch().children.find((n) => n.type === "Group").children[0].children[0].material;
+    const shader = { uniforms: {}, vertexShader: "#include <common>\n#include <project_vertex>",
+      fragmentShader: "#include <common>\n#include <alphatest_fragment>" };
+    material.onBeforeCompile(shader);
+    assert.match(shader.fragmentShader, /texture2D\(watchSkin, sourceUV\)/);
+    assert.match(shader.fragmentShader, /watchViewDepth > watchDepth/);
+    assert.equal(shader.uniforms.watchSkinEnabled.value, 1);
+    assert.equal(shader.uniforms.watchSkin.value.image.data[0], 255);
+    s.engine.stopCamera();
+    assert.equal(shader.uniforms.watchSkinEnabled.value, 0, "preview never clips against an old camera mask");
+    assert.ok(discarded > 0);
+  } finally { s.engine.dispose(); }
+});
+
+test("without a real mask the model is not clipped by invented arm geometry", async () => {
+  const s = await setup();
+  try {
+    await s.engine.setModel(makeGlb()); await s.engine.startCamera(); s.tick(2000);
+    const material = s.watch().children.find((n) => n.type === "Group").children[0].children[0].material;
+    const shader = { uniforms: {}, vertexShader: "", fragmentShader: "" };
+    material.onBeforeCompile(shader);
+    assert.equal(shader.uniforms.watchSkinEnabled.value, 0);
+    assert.equal(s.renderer.scene.children.some((n) => n.geometry?.type === "CylinderGeometry"), false);
+  } finally { s.engine.dispose(); }
+});
+
+test("short hand loss follows observed arm motion instead of pinning the watch in space", async () => {
+  const s = await setup();
+  let packet;
+  s.createHands = async () => ({
+    submitFrame() { return true; }, takeFrame() { const value = packet; packet = null; return value; },
+    discardFrames() { packet = null; }, close() {},
+  });
+  const deliver = (timestamp, x, hands) => {
+    const data = new Uint8Array(640 * 360);
+    for (let y = 100; y < 360; y++) for (let i = x - 37; i <= x + 37; i++) data[y * 640 + i] = 255;
+    packet = { timestamp, hands, skin: { data, width: 640, height: 360 },
+      frame: { width: 640, height: 360, close() {} } };
+  };
+  try {
+    await s.engine.setModel(makeGlb()); await s.engine.startCamera();
+    deliver(2000, 320, [makeHand()]); s.tick(2033);
+    const before = s.engine.getWristAnchor()[0];
+    deliver(2033, 332, []); s.tick(2066);
+    deliver(2266, 338, []); s.tick(2300);
+    assert.equal(s.watch().visible, true);
+    assert.equal(s.engine.getStatus().status, "holding");
+    assert.ok(s.engine.getWristAnchor()[0] > before + 5, "real contour moves the attachment with the arm");
+    deliver(2366, 338, []); s.tick(2400);
+    assert.equal(s.watch().visible, false, "an uncertain orientation is not held indefinitely");
   } finally { s.engine.dispose(); }
 });

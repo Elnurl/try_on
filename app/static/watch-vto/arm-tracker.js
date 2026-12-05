@@ -42,7 +42,8 @@ export async function createArmTracker() {
       const result = landmarker.detectForVideo(video, timestampMs);
       const lm = result && result.landmarks && result.landmarks[0];
       if (!lm) return null;
-      const distance = (p) => Math.hypot((p.x - handWrist.x) * video.videoWidth / video.videoHeight, p.y - handWrist.y);
+      const aspect = (video.videoWidth || video.width) / (video.videoHeight || video.height);
+      const distance = (p) => p ? Math.hypot((p.x - handWrist.x) * aspect, p.y - handWrist.y) : Infinity;
       const right = distance(lm[POSE.rightWrist]) < distance(lm[POSE.leftWrist]);
       const elbow = lm[right ? POSE.rightElbow : POSE.leftElbow];
       const wrist = lm[right ? POSE.rightWrist : POSE.leftWrist];

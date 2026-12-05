@@ -1,4 +1,4 @@
-import { createWatchTryOn } from "./watch-engine.js?v=23";
+import { createWatchTryOn } from "./watch-engine.js?v=24";
 import { DEFAULT_PROFILE, inspectGlb, prepareGlb, validateProfile, resolveModelProfile } from "./model-profile.js?v=23";
 
 const $ = (id) => document.getElementById(id);
@@ -73,7 +73,7 @@ function updateFitState() {
   $("fitState").textContent = !engine?.hasOpening()
     ? "Bilək dəliyi tanınmadı: modelin istiqamətini və mərkəzini satıcı ayarlarında yoxla."
     : $("autoFit").checked
-      ? "Kəmərin daxili dəliyinə görə mərkəz və bilək qalınlığı uyğunlaşdırılır."
+      ? "Kəmərin dəliyi real qol konturuna uyğunlaşdırılır; arxa hissə dəri maskası ilə gizlədilir."
       : "Modelin fiziki eni və əl ilə qurulan mərkəz istifadə olunur.";
 }
 // A buyer's wrist measurement never becomes a property of the product.
