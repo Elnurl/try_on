@@ -131,6 +131,54 @@ test("invalid forearm direction does not flip the hand frame", () => {
   const b = wristBasis(h.worldLandmarks, "Right", false, [{ x: 0, y: -1, z: 0 }, { x: 0, y: 0, z: 0 }]);
   near(dot(a.y, b.y), 1);
 });
+test("normal correction persists through the former winding-quality threshold", () => {
+  for (const mirror of [false, true]) {
+    const continuity = {};
+    const estimate = (angle) => {
+      const hand = makeHand(angle);
+      hand.worldLandmarks = hand.worldLandmarks.map((p) => ({ ...p, x: -p.x }));
+      return estimateWrist(hand, null, { ...poseOptions, mirror, continuity });
+    };
+    estimate(0); // Establish the reliable image/world normal relationship.
+    const before = estimate(1.30), after = estimate(1.35);
+    assert.ok(dot(before.basis.z, after.basis.z) > 0.99, "no former 177-degree branch jump");
+  }
+});
+test("normal continuity still permits a complete genuine palm-up turn", () => {
+  for (const mirror of [false, true]) {
+    const continuity = {};
+    let previous;
+    for (let step = 0; step <= 120; step++) {
+      const hand = makeHand(step * Math.PI / 120);
+      const result = estimateWrist(hand, null, { ...poseOptions, mirror, continuity });
+      assert.ok(result);
+      if (previous) assert.ok(dot(previous.basis.z, result.basis.z) > 0.99);
+      previous = result;
+    }
+    assert.ok(previous.basis.z[2] < -0.99, "normal is not forced toward the camera");
+  }
+});
+test("fixed forearm attachment does not move when palm flexion crosses 69/70 degrees", () => {
+  const forearm = {
+    elbow: { x: 0.5, y: 0.9, z: 0 }, wrist: { x: 0.5, y: 0.6, z: 0 },
+    world: [{ x: 0, y: 0.2, z: 0 }, { x: 0, y: 0, z: 0 }],
+  };
+  let previous;
+  for (const degrees of [60, 69, 70, 80, 90, 100]) {
+    const angle = degrees * Math.PI / 180, hand = makeHand();
+    hand.worldLandmarks = hand.worldLandmarks.map((p) => ({
+      x: p.x, y: p.y * Math.cos(angle), z: p.y * Math.sin(angle),
+    }));
+    hand.landmarks = hand.worldLandmarks.map((p) => ({
+      x: 0.5 + p.x * 3, y: 0.6 + p.y * 4, z: p.z,
+    }));
+    const result = estimateWrist(hand, forearm, poseOptions);
+    assert.ok(result);
+    near(result.basis.y[1], 1);
+    if (previous) result.position.forEach((v, i) => near(v, previous.position[i]));
+    previous = result;
+  }
+});
 test("smoothing has the same response at 15 and 60 FPS", () => {
   const residual = (fps) => (1 - smoothingAlpha(1 / fps, 0.065)) ** fps;
   near(residual(15), residual(60));

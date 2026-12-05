@@ -58,8 +58,20 @@ export function wristBasis(world, handedness, mirror = false, forearmWorld = nul
   z = mul(z, handedness === "Left" ? 1 : -1);
   if (forearmWorld?.every(valid)) {
     const arm = unit(sub(xyz(forearmWorld[1]), xyz(forearmWorld[0])));
-    // Independent hand/pose models need a plausibility gate.
-    if (arm && dot(arm, y) > 0.35) y = unit(add(mul(y, 0.35), mul(arm, 0.65)));
+    if (arm) {
+      // Hand flexion does not bend the forearm. Use the associated elbow axis
+      // and palm breadth for twist, with a continuous rejection of reversed
+      // pose-model axes instead of the former hard dot>0.35 switch.
+      const t = clamp((dot(arm, y) + 0.9) / 0.4, 0, 1);
+      const weight = t * t * (3 - 2 * t);
+      const across = mul(sub(pinky, index), handedness === "Left" ? -1 : 1);
+      const armNormal = unit(cross(across, arm));
+      if (armNormal) {
+        y = unit(add(mul(y, 1 - weight), mul(arm, weight)));
+        z = unit(add(mul(z, 1 - weight), mul(armNormal, weight)));
+        if (!y || !z) return null;
+      }
+    }
   }
   z = unit(sub(z, mul(y, dot(z, y))));
   if (!z) return null;
@@ -75,6 +87,7 @@ export function wristBasis(world, handedness, mirror = false, forearmWorld = nul
 
 export function estimateWrist(hand, forearm, {
   crop, mirror = false, planeW, planeH, handedness = hand.handedness, anatomy = null,
+  continuity = null,
 }) {
   const lm = hand.landmarks;
   if (![0, 5, 9, 17].every((i) => valid(lm?.[i]))) return null;
@@ -99,7 +112,11 @@ export function estimateWrist(hand, forearm, {
   // If the visible palm triangle is unambiguous, its winding determines which
   // side faces the camera. Do not let a noisy world frame put the clasp on top
   // of a clearly visible back-of-hand. Edge-on views still use full 3D rotation.
-  if (areaQuality > 0.25 && imageDorsalZ * basis.z[2] < 0) {
+  let normalSign = continuity?.normalSign ?? 1;
+  if (!continuity || (areaQuality > 0.3 && Math.abs(basis.z[2]) > 0.08)) {
+    normalSign = imageDorsalZ * basis.z[2] < 0 && areaQuality > 0.25 ? -1 : 1;
+  }
+  if (normalSign < 0) {
     basis.x = mul(basis.x, -1);
     basis.z = mul(basis.z, -1);
   }
@@ -112,6 +129,18 @@ export function estimateWrist(hand, forearm, {
       const [x, y, z] = basis[axis];
       basis[axis] = [c * x - s * y, s * x + c * y, z];
     }
+  }
+  if (continuity) {
+    // At an edge-on view the winding cannot distinguish normal branches.
+    // Choose the branch nearest the last normal, without preventing a genuine
+    // continuous palm-up turn through the same view.
+    if (areaQuality < 0.2 && continuity.normal && dot(basis.z, continuity.normal) < 0) {
+      basis.x = mul(basis.x, -1);
+      basis.z = mul(basis.z, -1);
+      normalSign *= -1;
+    }
+    continuity.normalSign = normalSign;
+    continuity.normal = [...basis.z];
   }
   // Estimate metric-to-image scale using several 3D palm distances. A single
   // projected width collapses when the hand turns edge-on.

@@ -4,7 +4,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { createHandTracker } from "./hand-tracker.js?v=24";
 import { createArmTracker } from "./arm-tracker.js?v=24";
-import { coverTransform, estimateWrist, createAnatomyCalibration } from "./wrist-math.js?v=23";
+import { coverTransform, estimateWrist, createAnatomyCalibration } from "./wrist-math.js?v=25";
 import { DEFAULT_PROFILE, inspectGlb, validateProfile } from "./model-profile.js?v=23";
 import { detectBraceletOpening, inferWatchAlignment } from "./bracelet-fit.js?v=23";
 import { createSkinOcclusion } from "./skin-occlusion.js?v=24";
@@ -447,12 +447,17 @@ export async function createWatchTryOn(canvas) {
         }
         let forearm = packet?.forearm || (options.useForearm && now - lastArmAt < 220 ? cachedArm : null);
         if (forearm && Math.hypot(forearm.wrist.x - hand.landmarks[0].x, forearm.wrist.y - hand.landmarks[0].y) > 0.12) forearm = null;
-        if (!anatomyByHand.has(hand.handedness)) anatomyByHand.set(hand.handedness, createAnatomyCalibration());
-        const anatomy = anatomyByHand.get(hand.handedness).update(hand);
+        if (!anatomyByHand.has(hand.handedness)) {
+          anatomyByHand.set(hand.handedness, { anatomy: createAnatomyCalibration(), continuity: {} });
+        }
+        const track = anatomyByHand.get(hand.handedness);
+        const anatomy = track.anatomy.update(hand);
+        const continuity = { ...track.continuity };
         const view = { crop: crop(), mirror, ...planeSize(), depthRatio: profile.wristDepthRatio };
-        pose = estimateWrist(hand, forearm, { ...view, anatomy });
+        pose = estimateWrist(hand, forearm, { ...view, anatomy, continuity });
         pose = fitObservedForearm(pose, packet?.skin, view);
         if (pose && place(pose, timestamp)) {
+          track.continuity = { ...continuity, normal: [...pose.basis.z] };
           lastRawPose = pose;
           selected = { handedness: hand.handedness, x: hand.landmarks[0].x, y: hand.landmarks[0].y };
           lastSeen = now;
@@ -543,6 +548,7 @@ export async function createWatchTryOn(canvas) {
     options = { ...options, ...value };
     axes.visible = options.showAxes;
     if (changedHand) {
+      anatomyByHand.clear();
       selected = null;
       hasPose = false;
       poseFilter.reset();
