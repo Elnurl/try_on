@@ -1,0 +1,86 @@
+# Watch virtual try-on
+
+Open `/watch` through the existing FastAPI app. Camera access requires HTTPS
+(or localhost). Three.js and MediaPipe are served through the existing
+`app.vendor_assets.ensure_vendor()` startup mechanism.
+
+## Prepare a product once
+
+1. Upload a self-contained GLB 2.0 watch, with the strap already in its worn
+   shape. The renderer does not bend an open strap or change its topology.
+2. In the seller panel, enable axes and rotate the model so **+Y** is the
+   forearm / strap-hole axis, **+Z** points out through the dial, and **X**
+   spans the wrist. Drag the preview to inspect all sides.
+3. Set the physical size of the **entire model along X**, in millimeters.
+   This is not necessarily the advertised case diameter.
+4. Adjust the pivot until the axis origin is at the center of the strap hole.
+   Pivot components are fractions of the normalized model's X width. The
+   default bounding-box center is only a starting point.
+   With automatic fitting enabled, a detected strap opening supplies the center
+   instead; manual pivot placement applies when auto-fit is off or unavailable.
+5. Test on camera and tune the elliptical wrist depth and longitudinal offset.
+   If the strap runs along the arm, use the quick ±90° buttons. They rotate the
+   model around the dial axis, preserving physical size, pivot and tracking frame.
+6. Save locally, or download a prepared `*-tryon.glb`. The exported file stores
+   versioned settings in `asset.extras.watchTryOn`; geometry, BIN chunks,
+   existing GLB transforms and other extras are preserved. Re-exporting does
+   not bake or accumulate transformations. The buyer's wrist measurement is
+   deliberately not exported or saved as a product property.
+
+A buyer uploads the prepared GLB and opens either camera. Settings are loaded
+automatically. Old GLBs without metadata still load and expose the setup panel.
+No video or selected GLB is uploaded to the server by this page.
+
+## Tracking and rendering
+
+- Image landmarks control the screen anchor; metric hand-world landmarks
+  supply the 3D dorsal frame and a weak-perspective scale estimate.
+- Screen roll is aligned to the visible wrist/forearm direction while retaining
+  the world frame's out-of-plane tilt. Local corrections saved for the exact
+  file override its embedded profile on subsequent loads in that browser.
+- Several palm segments avoid relying on a width that collapses edge-on.
+  Camera background and landmarks share the same cover-crop and mirror math.
+- Palm-bone lengths are calibrated over the first 12 valid frames per hand and
+  held fixed for that camera session. A weighted median across segments rejects
+  scale outliers while still allowing distance-to-camera changes.
+- On model/orientation changes, ray inspection locates a supported empty strap
+  opening, independently of dial/crown bounding-box bias. Solid or unsupported
+  shapes fall back to manual fitting. With `autoFit` enabled (default), the
+  opening center stays at the wrist anchor and its depth follows the wrist
+  ellipse. XY scales stay equal to preserve the dial's round face; Z compression
+  changes case thickness as well as strap depth. This is visual fitting, not a
+  physically exact simulation or arbitrary open-strap deformation. Disable
+  auto-fit to retain the supplied physical width without this deformation.
+- An optional pose tracker matches a forearm by wrist proximity and runs at
+  most 8 times per second. It is not required for hand-only operation.
+- Time-based position / quaternion / scale filters handle differing FPS.
+  A short loss holds the last pose for at most 180ms; longer loss hides it.
+  Reacquisition resets the filter. Automatic selection briefly locks hand
+  identity so the watch does not immediately transfer to the other wrist.
+- An elliptical depth-only cylinder hides the far side of the strap. It is an
+  approximation, not measured arm depth or a hand segmentation mask.
+- PBR materials retain GLB textures and use a generated room environment.
+  Lighting does not reconstruct the real room or cast a shadow on live skin.
+- Each camera frame is inferred once. Camera switches, cancellation, tab
+  hiding, video failure and page exit stop streams and release resources.
+  Video crop is recomputed if camera dimensions change during phone rotation.
+
+Wrist size without calibration is an anatomical estimate. Entering a known
+wrist **width**, not circumference, improves visual scale but does not make
+this a fit/measurement instrument. A single RGB camera and hand landmarks do
+not recover exact wrist geometry. Real-hand alignment, palm-up behavior,
+occlusion, GPU support and performance must also be checked on target phones.
+
+## Regression checks
+
+Node 24 (or Node 22.15+ with `node:module.registerHooks`) is used for tests:
+
+```powershell
+python -c "from app.vendor_assets import ensure_three; ensure_three()"
+node --test tests/watch-vto.test.mjs tests/watch-engine.test.mjs
+```
+
+The math / GLB tests are dependency-free. Engine integration tests use the real
+vendored Three.js math and GLTFLoader, with GPU rendering, DOM, inference and
+camera boundaries stubbed. They do **not** certify visual quality or real
+MediaPipe performance on a phone.

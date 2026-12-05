@@ -1,88 +1,261 @@
-import { createWatchTryOn } from "./watch-engine.js?v=12";
+import { createWatchTryOn } from "./watch-engine.js?v=22";
+import { DEFAULT_PROFILE, inspectGlb, prepareGlb, validateProfile } from "./model-profile.js?v=22";
 
 const $ = (id) => document.getElementById(id);
-const statusEl = $("status");
-const hintEl = $("hint");
-const calibPanel = $("calibPanel");
-
+const canvas = $("view");
 const labels = {
-  idle: "GLB yüklə, sonra kamera aç",
-  "loading-hand": "əl izləmə yüklənir…",
-  "loading-model": "model yüklənir…",
-  "model-ready": "model hazır — kameranı aç",
-  camera: "kamera açılır…",
-  tracking: "canlı izləmə",
-  hand: "bilək + dirsək",
-  "hand-approx": "bilək (dirsək təxmini)",
-  "no-hand": "əl görünmür — biləyi kameraya tut",
+  idle: "GLB saat modeli seç",
+  "loading-model": "Model yüklənir…",
+  "model-ready": "Model hazırdır",
+  prepared: "Hazırlanmış saat hazırdır",
+  "loading-hand": "Əl izləməsi yüklənir…",
+  camera: "Kamera açılır…",
+  tracking: "Biləyini kameraya tut",
+  hand: "Bilək izlənir",
+  "hand-arm": "Bilək və qol izlənir",
+  holding: "Bilək yenidən axtarılır…",
+  "no-hand": "Əl və bilək tam görünsün",
+  error: "İzləmə xətası",
 };
+let engine = null, source = null, filename = "", fileHash = "", loading = false, starting = false;
+let fileGeneration = 0;
+const PROFILE_PREFIX = "watch-vto-profile-v1:";
 
-const engine = await createWatchTryOn($("view"));
-
+function showError(message = "") {
+  $("error").textContent = message;
+  $("error").hidden = !message;
+}
+function setEnabled() {
+  const ready = !!source && !!engine && !loading;
+  $("rear").disabled = !ready || starting;
+  $("front").disabled = !ready || starting;
+  $("stopCam").disabled = !engine || (engine.getStatus().mode !== "live" && !starting);
+  ["save", "export", "reset", "saveDirection"].forEach((id) => { $(id).disabled = !ready; });
+  document.querySelectorAll("[data-turn]").forEach((button) => { button.disabled = !ready; });
+  $("file").disabled = loading || starting;
+  $("setup").querySelectorAll("input, button").forEach((el) => { el.disabled = !ready; });
+}
 function onStatus(detail) {
-  const s = detail.status || "";
-  statusEl.textContent = labels[s] || s;
+  $("status").textContent = detail.message || labels[detail.status] || detail.status;
   const live = detail.mode === "live";
-  calibPanel.style.opacity = live ? "1" : "0.45";
-  hintEl.hidden = live && (s === "hand" || s === "hand-approx");
-  if (s === "model-ready") {
-    hintEl.hidden = false;
-    hintEl.textContent = "Kameranı aç — saat canlı biləyə oturacaq.";
+  $("modeLabel").textContent = live ? "Canlı kamera" : "3D baxış · sürüşdürərək çevir";
+  $("metrics").hidden = !live;
+  $("hint").hidden = live && ["hand", "hand-arm"].includes(detail.status);
+  $("hint").textContent = live
+    ? "Bilək və barmaq oynaqları görünsün. Qolunu yavaşca çevir."
+    : "Sürüşdür: fırlat · iki barmaq və ya təkər: yaxınlaşdır";
+  if (detail.status === "error") showError(detail.message);
+  setEnabled();
+}
+function readForm() {
+  return validateProfile({
+    version: 1,
+    rotation: [0, 1, 2].map((i) => $("rotation" + i).valueAsNumber),
+    pivot: [0, 1, 2].map((i) => $("pivot" + i).valueAsNumber),
+    modelWidthMm: $("modelWidth").valueAsNumber,
+    wristWidthMm: $("wristWidth").value === "" ? 0 : $("wristWidth").valueAsNumber,
+    wristDepthRatio: Number($("depth").value) / 100,
+    offsetMm: Number($("offset").value),
+    autoFit: $("autoFit").checked,
+  });
+}
+function fillForm(profile) {
+  profile.rotation.forEach((v, i) => { $("rotation" + i).value = String(v); });
+  profile.pivot.forEach((v, i) => { $("pivot" + i).value = String(v); });
+  $("modelWidth").value = String(profile.modelWidthMm);
+  $("wristWidth").value = profile.wristWidthMm ? String(profile.wristWidthMm) : "";
+  $("depth").value = String(profile.wristDepthRatio * 100);
+  $("offset").value = String(profile.offsetMm);
+  $("autoFit").checked = profile.autoFit;
+}
+function updateFitState() {
+  $("fitState").textContent = !engine?.hasOpening()
+    ? "Bilək dəliyi tanınmadı: modelin istiqamətini və mərkəzini satıcı ayarlarında yoxla."
+    : $("autoFit").checked
+      ? "Kəmərin daxili dəliyinə görə mərkəz və bilək qalınlığı uyğunlaşdırılır."
+      : "Modelin fiziki eni və əl ilə qurulan mərkəz istifadə olunur.";
+}
+// A buyer's wrist measurement never becomes a property of the product.
+function productProfile() {
+  return { ...readForm(), wristWidthMm: 0 };
+}
+function applyForm() {
+  if (!source || !engine || loading) return;
+  try {
+    engine.configure(readForm());
+    updateFitState();
+    $("modelState").textContent = "Ayarlar dəyişib. Saxla və ya hazır GLB-ni endir.";
+    showError();
+  } catch (error) {
+    showError(error.message);
   }
 }
-
-$("view").addEventListener("watch-status", (e) => onStatus(e.detail));
-onStatus({ status: engine.getStatus(), mode: engine.getMode() });
-
-function enableCam(on) {
-  $("rear").disabled = !on;
-  $("front").disabled = !on;
+async function hashBuffer(buffer) {
+  if (!globalThis.crypto?.subtle) return "";
+  const hash = await crypto.subtle.digest("SHA-256", buffer);
+  return [...new Uint8Array(hash)].map((v) => v.toString(16).padStart(2, "0")).join("");
 }
+function restoreLocal(hash) {
+  if (!hash) return null;
+  try {
+    const saved = localStorage.getItem(PROFILE_PREFIX + hash);
+    return saved ? validateProfile(JSON.parse(saved)) : null;
+  } catch { return null; }
+}
+function cameraError(error) {
+  return ({
+    NotAllowedError: "Kamera icazəsi verilmədi. Saytın kamera icazəsini açıb yenidən sına.",
+    NotFoundError: "Kamera tapılmadı.",
+    NotReadableError: "Kamera başqa proqramda açıq ola bilər. Onu bağlayıb yenidən sına.",
+    OverconstrainedError: "Seçilən kamera bu cihazda dəstəklənmir.",
+  })[error.name] || error.message || String(error);
+}
+
+canvas.addEventListener("watch-status", (event) => onStatus(event.detail));
+canvas.addEventListener("watch-warning", (event) => {
+  if (event.detail.forearmDisabled) $("forearm").checked = false;
+  showError(event.detail.message);
+});
+canvas.addEventListener("watch-metrics", (event) => {
+  const { fps, handedness } = event.detail;
+  $("metrics").textContent = `${fps} FPS${handedness ? handedness === "Right" ? " · sağ əl" : " · sol əl" : ""}`;
+});
+try {
+  engine = await createWatchTryOn(canvas);
+  onStatus(engine.getStatus());
+} catch (error) {
+  $("status").textContent = "3D mühərrik açıla bilmədi";
+  showError(`WebGL və 3D resurslarını yoxla: ${error.message || error}`);
+}
+setEnabled();
 
 $("file").addEventListener("change", async () => {
-  const f = $("file").files && $("file").files[0];
-  if (!f) return;
+  const file = $("file").files?.[0];
+  if (!file || !engine) return;
+  const generation = ++fileGeneration;
+  loading = true;
+  setEnabled();
+  showError();
   try {
-    await engine.setModel(f);
-    enableCam(true);
-    hintEl.hidden = false;
-    hintEl.textContent = "Kameranı aç — saat canlı biləyə oturacaq.";
-  } catch (err) {
-    statusEl.textContent = "model: " + (err.message || err);
+    if (file.size > 100 * 1024 * 1024) throw new Error("GLB maksimum 100 MB ola bilər.");
+    const buffer = await file.arrayBuffer();
+    const embedded = inspectGlb(buffer);
+    const hash = await hashBuffer(buffer);
+    if (generation !== fileGeneration) return;
+    const result = await engine.setModel(buffer);
+    if (!result || generation !== fileGeneration) return;
+    source = buffer;
+    filename = file.name;
+    fileHash = hash;
+    const saved = restoreLocal(hash);
+    const profile = saved || embedded || result.profile;
+    engine.configure(profile);
+    fillForm(profile);
+    updateFitState();
+    $("empty").hidden = true;
+    $("fileName").textContent = `${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} MB`;
+    const prepared = !!embedded || !!saved;
+    $("setup").open = !prepared;
+    $("axes").checked = !prepared;
+    engine.setOptions({ showAxes: !prepared });
+    $("modelState").textContent = prepared
+      ? "Model ayarları tətbiq edildi. Kameranı açıb saatı sına."
+      : "Bu model hələ hazırlanmayıb. İstiqaməti, dəliyin mərkəzini və fiziki eni bir dəfə qur.";
+  } catch (error) {
+    showError(error.message || String(error));
+  } finally {
+    if (generation === fileGeneration) {
+      loading = false;
+      $("file").value = "";
+      setEnabled();
+    }
   }
 });
-
-calibPanel.querySelectorAll("[data-nudge]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    engine.nudge(btn.dataset.nudge, Number(btn.dataset.delta));
+for (const id of ["modelWidth", "wristWidth", "depth", "offset", "autoFit", "rotation0", "rotation1", "rotation2", "pivot0", "pivot1", "pivot2"]) {
+  $(id).addEventListener("input", applyForm);
+}
+document.querySelectorAll("[data-axis]").forEach((button) => {
+  button.addEventListener("click", () => {
+    const input = $("rotation" + button.dataset.axis);
+    input.value = String(((Number(input.value) + 90 + 180) % 360 + 360) % 360 - 180);
+    applyForm();
   });
 });
-
-$("scale").addEventListener("input", () => {
-  engine.setCalibValue("scale", Number($("scale").value) / 100);
+document.querySelectorAll("[data-turn]").forEach((button) => {
+  button.addEventListener("click", () => {
+    if (!source || !engine || loading) return;
+    try {
+      engine.configure(readForm());
+      fillForm(engine.rotateModel(Number(button.dataset.turn)));
+      updateFitState();
+      $("modelState").textContent = "Saatın istiqaməti dəyişdi. Düzgün oturanda «İstiqaməti saxla» düyməsinə bas.";
+      showError();
+    } catch (error) {
+      showError(error.message || String(error));
+    }
+  });
 });
-
+$("saveDirection").addEventListener("click", () => $("save").click());
+$("axes").addEventListener("change", () => engine?.setOptions({ showAxes: $("axes").checked }));
+$("hand").addEventListener("change", () => engine?.setOptions({ hand: $("hand").value }));
+$("forearm").addEventListener("change", () => engine?.setOptions({ useForearm: $("forearm").checked }));
 $("reset").addEventListener("click", () => {
-  engine.resetCalib();
-  $("scale").value = "100";
+  fillForm(validateProfile(DEFAULT_PROFILE));
+  applyForm();
 });
-
-async function start(facingMode) {
+$("save").addEventListener("click", () => {
   try {
+    engine.configure(readForm());
+    if (!fileHash) throw new Error("Yadda saxlamaq üçün HTTPS lazımdır; hazır GLB-ni endirə bilərsən.");
+    localStorage.setItem(PROFILE_PREFIX + fileHash, JSON.stringify(productProfile()));
+    $("modelState").textContent = "Bu modelin ayarları bu brauzerdə saxlandı. Paylaşmaq üçün hazır GLB-ni endir.";
+    $("setup").open = false;
+    $("axes").checked = false;
+    engine.setOptions({ showAxes: false });
+    showError();
+  } catch (error) {
+    showError(`Saxlanmadı: ${error.message || error}`);
+  }
+});
+$("export").addEventListener("click", () => {
+  if (!source) return;
+  try {
+    const result = prepareGlb(source, productProfile());
+    const url = URL.createObjectURL(new Blob([result], { type: "model/gltf-binary" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename.replace(/\.glb$/i, "").replace(/-tryon$/i, "") + "-tryon.glb";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    $("modelState").textContent = "Hazır GLB endirildi. Həmin fayl açılanda model ayarları avtomatik yüklənəcək.";
+    showError();
+  } catch (error) {
+    showError(error.message || String(error));
+  }
+});
+async function start(facingMode) {
+  if (!engine || !source || starting) return;
+  try {
+    engine.configure(readForm());
+    starting = true;
+    setEnabled();
+    showError();
+    $("axes").checked = false;
+    engine.setOptions({ showAxes: false });
     await engine.startCamera({ facingMode });
-    $("stopCam").disabled = false;
-  } catch (err) {
-    statusEl.textContent = "kamera: " + (err.message || err);
+  } catch (error) {
+    showError(cameraError(error));
+  } finally {
+    starting = false;
+    setEnabled();
   }
 }
-
 $("rear").addEventListener("click", () => start("environment"));
 $("front").addEventListener("click", () => start("user"));
-$("stopCam").addEventListener("click", () => {
-  engine.stopCamera();
-  $("stopCam").disabled = true;
-});
-
-window.addEventListener("resize", () => {
-  engine.resize($("view").clientWidth, $("view").clientHeight);
+$("stopCam").addEventListener("click", () => engine?.stopCamera());
+window.addEventListener("pagehide", (event) => {
+  if (event.persisted) engine?.stopCamera();
+  else engine?.dispose();
 });

@@ -1,0 +1,176 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DEFAULT_PROFILE, inspectGlb, prepareGlb, validateProfile } from "../app/static/watch-vto/model-profile.js";
+import { coverTransform, imagePoint, wristBasis, estimateWrist, smoothingAlpha, createAnatomyCalibration } from "../app/static/watch-vto/wrist-math.js";
+import { makeGlb, makeHand } from "./fixtures/watch-glb.mjs";
+
+const near = (a, b, epsilon = 1e-6) => assert.ok(Math.abs(a - b) < epsilon, `${a} ≠ ${b}`);
+const dot = (a, b) => a.reduce((s, v, i) => s + v * b[i], 0);
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const poseOptions = { crop: { x: 1, y: 1 }, planeW: 400, planeH: 300 };
+
+test("cover crop keeps video proportions in portrait and landscape", () => {
+  const c = coverTransform(1280, 720, 360, 640);
+  near(c.x, 0.31640625);
+  near(c.y, 1);
+  assert.deepEqual(imagePoint({ x: 0.5, y: 0.5 }, c), [0.5, 0.5]);
+  near(imagePoint({ x: 0.5 + c.x / 2, y: 0.5 }, c)[0], 1);
+  const landscape = coverTransform(720, 1280, 640, 360);
+  near(landscape.x, 1);
+  assert.ok(landscape.y < 1);
+});
+test("front-camera landmarks mirror exactly once around the center", () => {
+  const p = { x: 0.6, y: 0.4 }, c = { x: 0.7, y: 1 };
+  near(imagePoint(p, c)[0] + imagePoint(p, c, true)[0], 1);
+  near(imagePoint(p, c)[1], imagePoint(p, c, true)[1]);
+});
+for (const left of [false, true]) {
+  for (const mirrored of [false, true]) {
+    for (const angle of [0, Math.PI / 2, Math.PI]) {
+      test(`3D frame is orthonormal: left=${left} mirror=${mirrored} angle=${angle}`, () => {
+        const hand = makeHand(angle, left);
+        const basis = wristBasis(hand.worldLandmarks, hand.handedness, mirrored);
+        assert.ok(basis);
+        for (const axis of [basis.x, basis.y, basis.z]) near(Math.hypot(...axis), 1);
+        near(dot(basis.x, basis.y), 0);
+        near(dot(basis.y, basis.z), 0);
+        near(dot(basis.x, basis.z), 0);
+        near(dot(cross(basis.x, basis.y), basis.z), 1);
+      });
+    }
+  }
+}
+test("palm-up reverses dial normal; it is never forced toward the camera", () => {
+  const back = makeHand(0), palm = makeHand(Math.PI);
+  const a = wristBasis(back.worldLandmarks, "Right");
+  const b = wristBasis(palm.worldLandmarks, "Right");
+  assert.ok(a.z[2] > 0.9);
+  assert.ok(b.z[2] < -0.9);
+});
+test("both anatomical hands place dial on the dorsal side", () => {
+  for (const left of [false, true]) {
+    const h = makeHand(0, left);
+    assert.ok(wristBasis(h.worldLandmarks, h.handedness).z[2] > 0.9);
+  }
+});
+test("scale stays stable when the palm turns edge-on", () => {
+  const frontal = estimateWrist(makeHand(0), null, poseOptions);
+  const edge = estimateWrist(makeHand(Math.PI / 2), null, poseOptions);
+  assert.ok(frontal && edge);
+  near(frontal.unitsPerMm, 1.2);
+  near(edge.unitsPerMm, frontal.unitsPerMm);
+  near(edge.wristMm, frontal.wristMm);
+});
+test("calibrated palm dimensions do not grow when the world model's metric size drifts", () => {
+  const calibration = createAnatomyCalibration();
+  for (let i = 0; i < 12; i++) calibration.update(makeHand());
+  const normal = estimateWrist(makeHand(), null, { ...poseOptions, anatomy: calibration.update(makeHand()) });
+  const drifted = makeHand();
+  drifted.worldLandmarks = drifted.worldLandmarks.map((p) => ({ x: p.x * 1.8, y: p.y * 1.8, z: p.z * 1.8 }));
+  const stable = estimateWrist(drifted, null, { ...poseOptions, anatomy: calibration.update(drifted) });
+  near(stable.unitsPerMm, normal.unitsPerMm);
+  near(stable.wristMm, normal.wristMm);
+  drifted.landmarks = drifted.landmarks.map((p) => ({ x: 0.5 + (p.x - 0.5) / 2, y: 0.6 + (p.y - 0.6) / 2, z: p.z }));
+  const farther = estimateWrist(drifted, null, { ...poseOptions, anatomy: calibration.update(drifted) });
+  near(farther.unitsPerMm, normal.unitsPerMm / 2);
+});
+test("wrist is placed toward the elbow, not the fingers", () => {
+  const p = estimateWrist(makeHand(), null, poseOptions);
+  assert.ok(p.position[1] < -30);
+});
+for (const mirror of [false, true]) {
+  test(`screen roll follows image landmarks despite world-roll error (mirror=${mirror})`, () => {
+    const hand = makeHand();
+    // Rotate only the image by 90°, simulating a world/image roll disagreement.
+    hand.landmarks = hand.landmarks.map((p) => ({
+      x: 0.5 + (p.y - 0.6) * 0.75,
+      y: 0.6 - (p.x - 0.5) / 0.75,
+      z: p.z,
+    }));
+    const pose = estimateWrist(hand, null, { ...poseOptions, mirror });
+    const direction = pose.basis.y;
+    near(direction[0], mirror ? 1 : -1);
+    near(direction[1], 0);
+    near(pose.basis.z[2], 1);
+    near(dot(cross(pose.basis.x, direction), pose.basis.z), 1);
+  });
+}
+test("anchor offset foreshortens when the arm points toward the camera", () => {
+  const hand = makeHand();
+  const angle = Math.PI / 3;
+  hand.worldLandmarks = hand.worldLandmarks.map((p) => ({
+    x: p.x, y: p.y * Math.cos(angle), z: p.y * Math.sin(angle),
+  }));
+  hand.landmarks = hand.worldLandmarks.map((p) => ({ x: 0.5 + p.x * 3, y: 0.6 + p.y * 4, z: p.z }));
+  const tilted = estimateWrist(hand, null, poseOptions);
+  const flat = estimateWrist(makeHand(), null, poseOptions);
+  near((tilted.position[1] + 30) / (flat.position[1] + 30), Math.cos(angle));
+});
+test("degenerate or missing world landmarks do not generate transforms", () => {
+  assert.equal(wristBasis([], "Right"), null);
+  const h = makeHand();
+  h.worldLandmarks[17] = h.worldLandmarks[5];
+  assert.equal(estimateWrist(h, null, poseOptions), null);
+  h.worldLandmarks[17] = { x: NaN, y: 0, z: 0 };
+  assert.equal(estimateWrist(h, null, poseOptions), null);
+});
+test("invalid forearm direction does not flip the hand frame", () => {
+  const h = makeHand();
+  const a = wristBasis(h.worldLandmarks, "Right");
+  const b = wristBasis(h.worldLandmarks, "Right", false, [{ x: 0, y: -1, z: 0 }, { x: 0, y: 0, z: 0 }]);
+  near(dot(a.y, b.y), 1);
+});
+test("smoothing has the same response at 15 and 60 FPS", () => {
+  const residual = (fps) => (1 - smoothingAlpha(1 / fps, 0.065)) ** fps;
+  near(residual(15), residual(60));
+});
+test("profiles clone arrays and reject non-finite/out-of-range input", () => {
+  const a = validateProfile(DEFAULT_PROFILE);
+  a.rotation[0] = 90;
+  assert.equal(DEFAULT_PROFILE.rotation[0], 0);
+  for (const changes of [{ version: 2 }, { autoFit: "yes" }, { modelWidthMm: 0 }, { wristWidthMm: 200 }, { pivot: [0, NaN, 0] }, { rotation: [0, 0] }, { wristDepthRatio: 2 }]) {
+    assert.throws(() => validateProfile({ ...DEFAULT_PROFILE, ...changes }));
+  }
+});
+test("unprepared legacy GLB is accepted; prepared GLB carries its setup", () => {
+  const raw = makeGlb();
+  assert.equal(inspectGlb(raw), null);
+  const profile = validateProfile({ ...DEFAULT_PROFILE, rotation: [90, 0, 180], pivot: [0, 0, -0.12], modelWidthMm: 62 });
+  const prepared = prepareGlb(raw, profile);
+  assert.deepEqual(inspectGlb(prepared), profile);
+  assert.equal(inspectGlb(raw), null, "original upload is not mutated");
+  const view = new DataView(prepared);
+  const json = JSON.parse(new TextDecoder().decode(new Uint8Array(prepared, 20, view.getUint32(12, true))));
+  assert.equal(json.asset.extras.existing, "preserved");
+  assert.deepEqual(
+    new Uint8Array(prepared, 20 + view.getUint32(12, true)),
+    new Uint8Array(raw, 20 + new DataView(raw).getUint32(12, true)),
+    "entire BIN chunk preserved",
+  );
+});
+test("exporting a prepared GLB again replaces metadata without multiplying transforms", () => {
+  const first = prepareGlb(makeGlb(), DEFAULT_PROFILE);
+  const changed = { ...DEFAULT_PROFILE, modelWidthMm: 70 };
+  assert.deepEqual(inspectGlb(prepareGlb(first, changed)), validateProfile(changed));
+});
+test("product export never embeds a customer's wrist measurement", () => {
+  const prepared = prepareGlb(makeGlb(), { ...DEFAULT_PROFILE, wristWidthMm: 58 });
+  assert.equal(inspectGlb(prepared).wristWidthMm, 0);
+});
+test("malformed/truncated GLB cannot be loaded or exported", () => {
+  const b = makeGlb();
+  assert.throws(() => inspectGlb(b.slice(0, 15)));
+  assert.throws(() => inspectGlb(b.slice(0, -4)));
+  const invalid = b.slice(0);
+  new DataView(invalid).setUint32(12, 0x7ffffffc, true);
+  assert.throws(() => prepareGlb(invalid, DEFAULT_PROFILE));
+  const chunk = b.slice(0);
+  const view = new DataView(chunk);
+  view.setUint32(20 + view.getUint32(12, true), 0x7ffffffc, true);
+  assert.throws(() => inspectGlb(chunk));
+});
+test("a GLB cannot fetch external texture or buffer URLs", () => {
+  assert.throws(() => inspectGlb(makeGlb({ images: [{ uri: "https://example.com/image.jpg" }] })));
+  assert.throws(() => inspectGlb(makeGlb({ buffers: [{ uri: "../buffer.bin" }] })));
+  assert.equal(inspectGlb(makeGlb({ images: [{ uri: "data:image/png;base64,AAAA" }] })), null);
+});

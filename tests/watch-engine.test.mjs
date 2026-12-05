@@ -1,0 +1,384 @@
+// Real Three.js math + GLTFLoader; only GPU/DOM/camera/inference boundaries are
+// replaced. Install vendored Three first via app.vendor_assets.ensure_three().
+import test from "node:test";
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import { makeGlb, makeHand, makeBraceletGlb } from "./fixtures/watch-glb.mjs";
+import { DEFAULT_PROFILE, prepareGlb } from "../app/static/watch-vto/model-profile.js";
+
+const threeUrl = new URL("../app/static/vendor/three/build/three.module.js", import.meta.url).href;
+const data = (source) => "data:text/javascript," + encodeURIComponent(source);
+const threeStub = data(`
+  export * from ${JSON.stringify(threeUrl)};
+  import { Texture } from ${JSON.stringify(threeUrl)};
+  export class WebGLRenderer {
+    constructor() { globalThis.__watch.renderer = this; }
+    setPixelRatio() {} setSize() {} clearDepth() {}
+    render(scene) {
+      if (scene.children[0]?.geometry?.type === "PlaneGeometry") this.backgroundScene = scene;
+      this.scene = scene;
+    }
+    dispose() { this.disposed = true; }
+  }
+  export class PMREMGenerator {
+    fromScene() { return { texture: new Texture(), dispose() {} }; }
+    dispose() {}
+  }
+`);
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier === "three") return { url: threeStub, shortCircuit: true };
+    if (specifier === "three/addons/controls/OrbitControls.js") {
+      return { shortCircuit: true, url: data(`
+        import { Vector3 } from ${JSON.stringify(threeUrl)};
+        export class OrbitControls {
+          constructor(camera) { this.target = new Vector3(); this.camera = camera; }
+          update() { this.camera.lookAt(this.target); }
+          dispose() {}
+        }
+      `) };
+    }
+    if (specifier.startsWith("three/addons/")) {
+      return { shortCircuit: true, url: new URL("../app/static/vendor/three/examples/jsm/" + specifier.slice("three/addons/".length), import.meta.url).href };
+    }
+    if (specifier.includes("hand-tracker.js?")) {
+      return { shortCircuit: true, url: data("export const createHandTracker = () => globalThis.__watch.createHands();") };
+    }
+    if (specifier.includes("arm-tracker.js?")) {
+      return { shortCircuit: true, url: data("export const createArmTracker = () => globalThis.__watch.createArm();") };
+    }
+    return next(specifier, context);
+  },
+});
+const { createWatchTryOn } = await import("../app/static/watch-vto/watch-engine.js");
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} ≠ ${b}`);
+const deferred = () => {
+  let resolve, reject;
+  const promise = new Promise((a, b) => { resolve = a; reject = b; });
+  return { promise, resolve, reject };
+};
+async function setup() {
+  const state = {
+    detections: [makeHand()], calls: 0, closed: 0, stopped: 0,
+    videos: [], tracks: [], statuses: [], fail: false,
+  };
+  state.createHands = async () => ({
+    detectVideo() {
+      state.calls++;
+      if (state.fail) throw new Error("test inference failure");
+      return state.detections;
+    },
+    close() { state.closed++; },
+  });
+  state.createArm = async () => ({
+    detectForearm() { return null; }, close() {},
+  });
+  globalThis.__watch = state;
+  globalThis.devicePixelRatio = 1;
+  globalThis.requestAnimationFrame = (callback) => { state.next = callback; return 1; };
+  globalThis.cancelAnimationFrame = () => { state.next = null; };
+  globalThis.document = Object.assign(new EventTarget(), {
+    hidden: false,
+    createElement() {
+      const video = {
+        readyState: 4, currentTime: 0, videoWidth: 1280, videoHeight: 720,
+        srcObject: null,
+        play: async () => {},
+      };
+      state.videos.push(video);
+      return video;
+    },
+  });
+  state.makeStream = (facingMode = "environment") => {
+    const track = Object.assign(new EventTarget(), {
+      stop() { state.stopped++; },
+      getSettings() { return { facingMode }; },
+    });
+    state.tracks.push(track);
+    return { getTracks: () => [track], getVideoTracks: () => [track] };
+  };
+  state.getMedia = async (options) => state.makeStream(options.video.facingMode.ideal);
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true, value: { userAgent: "Node test", mediaDevices: { getUserMedia: (options) => state.getMedia(options) } },
+  });
+  const canvas = Object.assign(new EventTarget(), { clientWidth: 640, clientHeight: 480 });
+  canvas.addEventListener("watch-status", (event) => state.statuses.push(event.detail));
+  state.engine = await createWatchTryOn(canvas);
+  state.tick = (time, freshVideo = true) => {
+    if (freshVideo) state.videos.forEach((v) => { v.currentTime += 1 / 30; });
+    const next = state.next;
+    assert.ok(next, "render loop is scheduled");
+    next(time);
+  };
+  state.watch = () => state.renderer.scene.children.find((n) => n.type === "Group");
+  return state;
+}
+
+test("legacy and prepared GLBs load through the real loader with normalized transforms", async () => {
+  const s = await setup();
+  try {
+    const result = await s.engine.setModel(makeGlb());
+    assert.equal(result.prepared, false);
+    assert.equal(s.engine.getStatus().mode, "preview");
+    s.tick(1000);
+    let mount = s.watch().children.find((n) => n.type === "Group");
+    near(mount.scale.x, 0.5);
+    const profile = { ...DEFAULT_PROFILE, rotation: [90, 0, 0], pivot: [0, 0, 0.1] };
+    const loaded = await s.engine.setModel(prepareGlb(makeGlb(), profile));
+    assert.equal(loaded.prepared, true);
+    s.tick(1100);
+    mount = s.watch().children.find((n) => n.type === "Group");
+    near(mount.rotation.x, Math.PI / 2);
+    near(mount.position.z, -0.1);
+    assert.deepEqual(s.engine.getProfile(), profile);
+  } finally { s.engine.dispose(); }
+});
+test("a failed replacement keeps the old model and camera usable", async () => {
+  const s = await setup();
+  try {
+    await s.engine.setModel(makeGlb());
+    await s.engine.startCamera();
+    await assert.rejects(() => s.engine.setModel(new ArrayBuffer(4)));
+    assert.equal(s.engine.getStatus().mode, "live");
+    assert.equal(s.stopped, 0);
+    s.tick(2000);
+    assert.equal(s.watch().visible, true);
+  } finally { s.engine.dispose(); }
+});
+test("each video frame is inferred once and brief loss holds for at most 180ms", async () => {
+  const s = await setup();
+  try {
+    await s.engine.setModel(makeGlb());
+    await s.engine.startCamera();
+    s.tick(2000);
+    assert.equal(s.calls, 1);
+    assert.equal(s.watch().visible, true);
+    s.tick(2010, false);
+    assert.equal(s.calls, 1, "duplicate animation frame does not rerun inference");
+    s.detections = [];
+    s.tick(2100);
+    assert.equal(s.watch().visible, true);
+    assert.equal(s.engine.getStatus().status, "holding");
+    s.tick(2200);
+    assert.equal(s.watch().visible, false);
+    assert.equal(s.engine.getStatus().status, "no-hand");
+    s.detections = [makeHand(Math.PI)];
+    s.tick(2300);
+    assert.equal(s.watch().visible, true);
+    assert.ok(s.watch().quaternion.y ** 2 > 0.9, "reacquired palm-up is not frozen facing camera");
+  } finally { s.engine.dispose(); }
+});
+test("cancel while camera permission is pending releases the eventual stream", async () => {
+  const s = await setup();
+  try {
+    await s.engine.setModel(makeGlb());
+    const gate = deferred();
+    s.getMedia = () => gate.promise;
+    const start = s.engine.startCamera();
+    await new Promise((resolve) => setImmediate(resolve));
+    s.engine.stopCamera();
+    gate.resolve(s.makeStream());
+    assert.equal(await start, false);
+    assert.equal(s.stopped, 1);
+    assert.equal(s.engine.getStatus().mode, "preview");
+  } finally { s.engine.dispose(); }
+});
+test("a rejected video.play stops its camera stream", async () => {
+  const s = await setup();
+  try {
+    await s.engine.setModel(makeGlb());
+    document.createElement = () => ({ srcObject: null, play: async () => { throw new Error("play rejected"); } });
+    await assert.rejects(() => s.engine.startCamera(), /play rejected/);
+    assert.equal(s.stopped, 1);
+    assert.equal(s.engine.getStatus().mode, "preview");
+  } finally { s.engine.dispose(); }
+});
+test("three consecutive inference errors stop the stream and surface the error", async () => {
+  const s = await setup();
+  try {
+    await s.engine.setModel(makeGlb());
+    await s.engine.startCamera();
+    s.fail = true;
+    s.tick(2000); s.tick(2040); s.tick(2080);
+    assert.equal(s.stopped, 1);
+    assert.equal(s.engine.getStatus().mode, "preview");
+    assert.equal(s.engine.getStatus().status, "error");
+  } finally { s.engine.dispose(); }
+});
+test("tab hiding stops capture; disposal closes tracker and renderer exactly once", async () => {
+  const s = await setup();
+  await s.engine.setModel(makeGlb());
+  await s.engine.startCamera();
+  document.hidden = true;
+  document.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(s.stopped, 1);
+  assert.equal(s.engine.getStatus().mode, "preview");
+  s.engine.dispose();
+  s.engine.dispose();
+  assert.equal(s.closed, 1);
+  assert.equal(s.renderer.disposed, true);
+  assert.equal(s.next, null);
+});
+test("a tracker finishing initialization after disposal is immediately closed", async () => {
+  const s = await setup();
+  await s.engine.setModel(makeGlb());
+  const gate = deferred();
+  s.createHands = () => gate.promise;
+  const start = s.engine.startCamera();
+  s.engine.dispose();
+  gate.resolve({ close() { s.closed++; } });
+  await assert.rejects(() => start, /bağlanıb/);
+  assert.equal(s.closed, 1);
+  assert.equal(s.tracks.length, 0);
+});
+test("a frozen video stream expires the hold without rerunning inference", async () => {
+  const s = await setup();
+  try {
+    await s.engine.setModel(makeGlb());
+    await s.engine.startCamera();
+    s.tick(2000);
+    s.tick(2300, false);
+    assert.equal(s.calls, 1);
+    assert.equal(s.watch().visible, false);
+    assert.equal(s.engine.getStatus().status, "no-hand");
+  } finally { s.engine.dispose(); }
+});
+test("optional forearm failure falls back to hand tracking without stopping capture", async () => {
+  const s = await setup();
+  try {
+    await s.engine.setModel(makeGlb());
+    s.createArm = async () => ({
+      detectForearm() { throw new Error("pose failure"); }, close() {},
+    });
+    s.engine.setOptions({ useForearm: true });
+    await s.engine.startCamera();
+    s.tick(2000);
+    s.tick(2150);
+    assert.equal(s.engine.getStatus().status, "hand");
+    assert.equal(s.stopped, 0);
+    assert.equal(s.watch().visible, true);
+  } finally { s.engine.dispose(); }
+});
+test("automatic selection does not jump to the other wrist during a short loss", async () => {
+  const s = await setup();
+  try {
+    await s.engine.setModel(makeGlb());
+    await s.engine.startCamera();
+    s.tick(2000);
+    s.detections = [makeHand(0, true)];
+    s.tick(2250);
+    assert.equal(s.watch().visible, false);
+    s.tick(2800);
+    assert.equal(s.watch().visible, true);
+    s.engine.setOptions({ hand: "Right" });
+    s.tick(3050);
+    assert.equal(s.watch().visible, false);
+    s.detections = [makeHand()];
+    s.tick(3100);
+    assert.equal(s.watch().visible, true);
+  } finally { s.engine.dispose(); }
+});
+test("front camera mirrors model geometry and video together; preview resets reflection", async () => {
+  const s = await setup();
+  try {
+    await s.engine.setModel(makeGlb());
+    await s.engine.startCamera({ facingMode: "user" });
+    s.tick(2000);
+    assert.ok(s.watch().scale.x < 0);
+    assert.ok(s.watch().scale.y > 0);
+    s.engine.stopCamera();
+    assert.ok(s.watch().scale.x > 0);
+    await s.engine.startCamera({ facingMode: "environment" });
+    s.tick(3000);
+    assert.ok(s.watch().scale.x > 0);
+    assert.equal(s.stopped, 1, "old camera stream was released before restart");
+  } finally { s.engine.dispose(); }
+});
+test("dial-axis quarter turn preserves physical model size, pivot and existing tilt", async () => {
+  const s = await setup();
+  try {
+    await s.engine.setModel(makeGlb());
+    s.engine.configure({ ...DEFAULT_PROFILE, rotation: [90, 0, 0], pivot: [0.1, 0.05, 0.03] });
+    s.tick(1000);
+    const mount = s.watch().children.find((n) => n.type === "Group");
+    const before = s.engine.getProfile();
+    mount.updateMatrix();
+    const point = new mount.position.constructor(0.3, 0.4, 0.5).applyMatrix4(mount.matrix).multiplyScalar(before.modelWidthMm);
+    const after = s.engine.rotateModel(90);
+    mount.updateMatrix();
+    const turned = new mount.position.constructor(0.3, 0.4, 0.5).applyMatrix4(mount.matrix).multiplyScalar(after.modelWidthMm);
+    near(turned.x, -point.y);
+    near(turned.y, point.x);
+    near(turned.z, point.z);
+    near(after.modelWidthMm, 96);
+    const restored = s.engine.rotateModel(-90);
+    near(restored.modelWidthMm, before.modelWidthMm);
+    restored.pivot.forEach((v, i) => near(v, before.pivot[i]));
+    await s.engine.setModel(prepareGlb(makeGlb(), after));
+    s.tick(1100);
+    near(s.engine.getProfile().modelWidthMm, 96);
+  } finally { s.engine.dispose(); }
+});
+test("direction correction works while tracking without rotating the forearm occluder", async () => {
+  const s = await setup();
+  try {
+    await s.engine.setModel(makeGlb());
+    await s.engine.startCamera();
+    s.tick(2000);
+    const rotation = s.watch().quaternion.clone();
+    s.engine.rotateModel(90);
+    s.tick(2040);
+    near(s.watch().quaternion.angleTo(rotation), 0);
+    assert.equal(s.engine.getStatus().mode, "live");
+    assert.equal(s.stopped, 0);
+  } finally { s.engine.dispose(); }
+});
+test("a solid case is not mistaken for an empty bracelet opening", async () => {
+  const s = await setup();
+  try {
+    await s.engine.setModel(makeGlb());
+    assert.equal(s.engine.hasOpening(), false);
+  } finally { s.engine.dispose(); }
+});
+test("asymmetric case does not pull the bracelet hole off the wrist when turning", async () => {
+  const s = await setup();
+  try {
+    await s.engine.setModel(makeBraceletGlb());
+    assert.equal(s.engine.hasOpening(), true);
+    s.engine.configure({ ...DEFAULT_PROFILE, pivot: [0.05, 0, 0.1] });
+    await s.engine.startCamera();
+    for (const [i, angle] of [0, Math.PI / 2, Math.PI].entries()) {
+      s.detections = [makeHand(angle)];
+      s.tick(2000 + i * 100);
+      const watch = s.watch();
+      watch.updateMatrixWorld(true);
+      const mount = watch.children.find((n) => n.type === "Group");
+      const geometry = mount.children[0].children[0];
+      const worldCenter = new mount.position.constructor(0, 0, 0.12).applyMatrix4(geometry.matrixWorld);
+      const occluder = s.renderer.scene.children.find((n) => n.geometry?.type === "CylinderGeometry");
+      assert.ok(worldCenter.distanceTo(occluder.position) < occluder.scale.x * 0.015,
+        `hole center error ${worldCenter.distanceTo(occluder.position)}; wrist radius ${occluder.scale.x}; actual ${worldCenter.toArray()}; expected ${occluder.position.toArray()}`);
+      near(Math.abs(watch.scale.x), watch.scale.y);
+      assert.ok(Math.abs(watch.scale.z / watch.scale.y - 0.65) < 0.01, "depth matches elliptical wrist without making dial oval");
+    }
+    const material = s.watch().children.find((n) => n.type === "Group").children[0].children[0].material;
+    assert.equal(material.side, 0, "ray inspection restores GLB material side");
+  } finally { s.engine.dispose(); }
+});
+test("phone camera rotation recomputes video crop even if canvas dimensions stay unchanged", async () => {
+  const s = await setup();
+  try {
+    await s.engine.setModel(makeGlb());
+    await s.engine.startCamera();
+    s.tick(2000);
+    const texture = s.renderer.backgroundScene.children[0].material.map;
+    near(texture.repeat.x, 0.75);
+    near(texture.repeat.y, 1);
+    s.videos[0].videoWidth = 720;
+    s.videos[0].videoHeight = 1280;
+    s.tick(2040);
+    near(texture.repeat.x, 1);
+    near(texture.repeat.y, 0.421875);
+    near(texture.offset.y, (1 - 0.421875) / 2);
+  } finally { s.engine.dispose(); }
+});

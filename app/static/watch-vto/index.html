@@ -3,56 +3,90 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Saat VTO</title>
-    <link rel="stylesheet" href="/static/watch-vto/watch.css?v=6" />
+    <meta name="theme-color" content="#111820" />
+    <title>Saatı biləyində sına</title>
+    <link rel="stylesheet" href="/static/watch-vto/watch.css?v=20" />
     <script type="importmap">
-      {
-        "imports": {
-          "three": "/static/vendor/three/build/three.module.js",
-          "three/addons/": "/static/vendor/three/examples/jsm/"
-        }
-      }
+      { "imports": {
+        "three": "/static/vendor/three/build/three.module.js",
+        "three/addons/": "/static/vendor/three/examples/jsm/"
+      } }
     </script>
   </head>
   <body>
     <header class="top">
-      <strong>Saat VTO</strong>
-      <span id="status">hazırlanır…</span>
+      <div><span class="eyebrow">CANLI VİRTUAL SINAQ</span><h1>Saatı biləyində gör.</h1></div>
+      <span class="badge" id="status" role="status" aria-live="polite">Hazırlanır…</span>
     </header>
-
-    <main class="stage">
-      <canvas id="view"></canvas>
-      <p class="hint" id="hint">1) GLB yüklə. 2) Kameranı aç — saat biləyə oturacaq. 3) Lazım olsa Sol/Sağ/Ölçü ilə düzəlt.</p>
+    <main class="workspace">
+      <section class="viewer" aria-label="Saatın 3D və kamera görüntüsü">
+        <canvas id="view" aria-label="3D saat və canlı kamera"></canvas>
+        <div class="viewer-top"><span id="modeLabel">3D baxış</span><span id="metrics"></span></div>
+        <div class="empty" id="empty"><span class="empty-icon">◷</span><h2>Sənin saatın. Sənin biləyin.</h2><p>Başlamaq üçün teksturaları daxilində olan bir .glb saat modeli seç.</p></div>
+        <p class="hint" id="hint">Model seçdikdən sonra onu burada çevirib yoxlaya bilərsən.</p>
+        <div class="camera-bar">
+          <button type="button" class="btn primary" id="rear" disabled>Arxa kamera</button>
+          <button type="button" class="btn" id="front" disabled>Ön kamera</button>
+          <button type="button" class="btn" id="stopCam" disabled>3D baxışa qayıt</button>
+        </div>
+      </section>
+      <aside class="sidebar">
+        <section class="card">
+          <h2>1. Saat seç</h2>
+          <label class="btn file">GLB faylı yüklə<input id="file" type="file" accept=".glb,model/gltf-binary" /></label>
+          <p id="fileName" class="muted">Maksimum 100 MB · GLB 2.0</p>
+          <p id="modelState" class="note">Hazırlanmış GLB seçiləndə model ayarları avtomatik tətbiq olunur.</p>
+        </section>
+        <section class="card">
+          <h2>2. Biləyində sına</h2>
+          <p class="muted">Bilək və barmaq oynaqları görünsün. Əvvəl əlinin üstünü kameraya tut, sonra qolunu yavaşca çevir.</p>
+          <label class="check"><input id="autoFit" type="checkbox" checked /> Kəməri biləyə avtomatik oturt</label>
+          <p id="fitState" class="muted small">Model seçiləndə kəmərin daxili dəliyi yoxlanacaq.</p>
+          <p class="muted small">Kəmər qol boyunca görünürsə, saatı 90° çevir:</p>
+          <div class="button-row">
+            <button type="button" class="btn compact" data-turn="-90" disabled>↶ 90°</button>
+            <button type="button" class="btn compact" data-turn="90" disabled>90° ↷</button>
+            <button type="button" class="btn compact" id="saveDirection" disabled>İstiqaməti saxla</button>
+          </div>
+          <label class="field">İzlənən əl
+            <select id="hand"><option value="auto">Avtomatik</option><option value="Right">Sağ əl</option><option value="Left">Sol əl</option></select>
+          </label>
+          <label class="field">Bilək eni (mm, istəyə görə)<input id="wristWidth" type="number" min="25" max="120" step="1" placeholder="Avtomatik təxmin" /></label>
+          <p class="muted small">En — biləyin soldan sağa ölçüsüdür, çevrəsi deyil. Ölçü daxil edilməsə vizual təxmin istifadə olunur; bu, ölçüyə uyğunluq zəmanəti deyil.</p>
+          <label class="check"><input id="forearm" type="checkbox" /> Dirsək də görünür — qol izləməsini əlavə et</label>
+          <p class="muted small">Əlavə izləmə zəif telefonlarda sürəti azalda bilər.</p>
+        </section>
+        <details class="card setup" id="setup">
+          <summary>Satıcı üçün: modeli bir dəfə hazırla</summary>
+          <p class="muted small">Modelin qayışı biləkdə taxılmış formada olmalıdır. Açıq qayış avtomatik bükülmür.</p>
+          <p class="muted">Əvvəl 3D baxışda istiqaməti qur. Yaşıl ox kəmərin dəliyindən qol boyunca, mavi ox isə siferblatdan çölə yönəlməlidir. Qırmızı ox biləyin enidir.</p>
+          <label class="check"><input id="axes" type="checkbox" /> İstiqamət oxlarını göstər</label>
+          <div class="rotation-grid">
+            <label>X döngəsi<input id="rotation0" type="number" min="-3600" max="3600" step="1" value="0" /></label>
+            <label>Y döngəsi<input id="rotation1" type="number" min="-3600" max="3600" step="1" value="0" /></label>
+            <label>Z döngəsi<input id="rotation2" type="number" min="-3600" max="3600" step="1" value="0" /></label>
+          </div>
+          <div class="button-row"><button type="button" class="btn compact" data-axis="0">X +90°</button><button type="button" class="btn compact" data-axis="1">Y +90°</button><button type="button" class="btn compact" data-axis="2">Z +90°</button></div>
+          <label class="field">Modelin tam X eni (mm)<input id="modelWidth" type="number" min="10" max="200" step="0.5" value="64" /></label>
+          <p class="muted small">İstiqamət qurulduqdan sonra modelin qırmızı ox boyunca tam fiziki eni. Bu, həmişə siferblatın diametri deyil.</p>
+          <h3>Bilək dəliyinin mərkəzi</h3>
+          <p class="muted small">Oxların kəsişməsini kəmərin dəliyinin mərkəzinə gətir. Dəyərlər modelin tam X eninin payıdır.</p>
+          <div class="rotation-grid">
+            <label>X<input id="pivot0" type="number" min="-2" max="2" step="0.01" value="0" /></label>
+            <label>Y<input id="pivot1" type="number" min="-2" max="2" step="0.01" value="0" /></label>
+            <label>Z<input id="pivot2" type="number" min="-2" max="2" step="0.01" value="0" /></label>
+          </div>
+          <label class="field">Bilək qalınlığı / eni<input id="depth" type="range" min="30" max="100" step="1" value="65" /></label>
+          <label class="field">Qol boyunca mövqe (mm)<input id="offset" type="range" min="-60" max="60" step="1" value="0" /></label>
+          <p class="muted small">Mənfi: dirsəyə tərəf · müsbət: barmaqlara tərəf</p>
+          <div class="button-row"><button type="button" class="btn primary" id="save" disabled>Ayarları saxla</button><button type="button" class="btn" id="reset" disabled>Sıfırla</button></div>
+          <button type="button" class="btn full" id="export" disabled>Hazır GLB-ni endir</button>
+          <p class="muted small">İstiqamət və model ölçüləri GLB-yə yazılır. Alıcı həmin faylı yükləyib kameranı aça bilər. Sənin bilək enin fayla yazılmır.</p>
+        </details>
+        <p class="privacy">Kamera görüntüsü və seçdiyin model bu səhifədən serverə göndərilmir.</p>
+        <p id="error" class="error" role="alert" hidden></p>
+      </aside>
     </main>
-
-    <section class="calib" id="calibPanel">
-      <div class="pad">
-        <button type="button" class="btn" data-nudge="x" data-delta="-4">← Sol</button>
-        <button type="button" class="btn" data-nudge="x" data-delta="4">Sağ →</button>
-        <button type="button" class="btn" data-nudge="y" data-delta="4">↑ Barmaq</button>
-        <button type="button" class="btn" data-nudge="y" data-delta="-4">↓ Dirsək</button>
-        <button type="button" class="btn" data-nudge="z" data-delta="3">Ön (üzə)</button>
-        <button type="button" class="btn" data-nudge="z" data-delta="-3">Arxa (içəri)</button>
-        <button type="button" class="btn" data-nudge="yaw" data-delta="-8">↺ Fırlat</button>
-        <button type="button" class="btn" data-nudge="yaw" data-delta="8">Fırlat ↻</button>
-        <button type="button" class="btn" data-nudge="pitch" data-delta="-6">Əy (aşağı)</button>
-        <button type="button" class="btn" data-nudge="pitch" data-delta="6">Əy (yuxarı)</button>
-        <button type="button" class="btn" data-nudge="yaw" data-delta="180">Üzü çevir</button>
-      </div>
-      <label class="slider">Ölçü <input id="scale" type="range" min="45" max="140" value="100" /></label>
-      <button type="button" class="btn ghost" id="reset">Sıfırla</button>
-    </section>
-
-    <footer class="bar">
-      <label class="btn file">
-        3D model (.glb)
-        <input id="file" type="file" accept=".glb,model/gltf-binary" hidden />
-      </label>
-      <button type="button" class="btn" id="rear" disabled>Arxa kamera</button>
-      <button type="button" class="btn" id="front" disabled>Ön kamera</button>
-      <button type="button" class="btn ghost" id="stopCam" disabled>Dayandır</button>
-    </footer>
-
-    <script type="module" src="/static/watch-vto/main.js?v=12"></script>
+    <script type="module" src="/static/watch-vto/main.js?v=22"></script>
   </body>
 </html>
