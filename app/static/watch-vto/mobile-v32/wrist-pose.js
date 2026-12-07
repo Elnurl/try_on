@@ -204,10 +204,10 @@ export function estimateMobileWrist(hand, forearm, {
     if (unambiguousFlat && Math.abs(basis.z[2]) > 0.24 && imageDorsalZ * basis.z[2] < 0) {
       basis.x = mul(basis.x, -1);
       basis.z = mul(basis.z, -1);
-    } else if (!unambiguousFlat && areaQuality < 0.32 && continuity?.x && continuity?.z &&
-        Number.isFinite(continuity.at) && now >= continuity.at && now - continuity.at <= 220) {
+    } else if (!unambiguousFlat && continuity?.x && continuity?.z &&
+        Number.isFinite(continuity.at) && now >= continuity.at && now - continuity.at <= 400) {
       const cosStep = 0.5 * (dot(continuity.x, basis.x) + dot(continuity.z, basis.z));
-      if (cosStep < -0.55) {
+      if (cosStep < -0.25) {
         basis.x = mul(basis.x, -1);
         basis.z = mul(basis.z, -1);
       }
