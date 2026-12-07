@@ -1,9 +1,10 @@
 import * as THREE from "three";
 import { fillSkinSurface } from "../skin-surface.js?v=28";
 
-// Phone bracelet visibility: the measured opening ellipse hides the rear strap
-// relative to the camera. The observed arm silhouette only clips strap pieces
-// that leave the arm, and supplies a depth fallback when no opening exists.
+// Phone bracelet visibility. The opening ellipse hides the rear strap relative
+// to the camera; the observed arm supplies depth AND clips strap that leaves
+// the silhouette. Both run together: the ellipse alone used to disable skin
+// discard, so a missing/wrong opening left the whole ring floating on the arm.
 export function createSkinOcclusion() {
   // RED uploads require WebGL2. RGBA also works on mobile/WebGL1 renderers;
   // an unsupported RED upload silently left every rear strap fragment visible.
@@ -66,31 +67,28 @@ if (watchWristEnabled > 0.5) {
     if (dot(q, ray / cameraDistance) < -0.035) discard;
   }
 }
-if (watchWristEnabled < 0.5 && watchSkinEnabled > 0.5) {
+if (watchSkinEnabled > 0.5) {
   vec2 sourceUV = gl_FragCoord.xy / watchViewport;
   sourceUV.y = 1.0 - sourceUV.y;
   if (watchMirror > 0.5) sourceUV.x = 1.0 - sourceUV.x;
   sourceUV = (sourceUV - 0.5) * watchCrop + 0.5;
   vec4 skin = texture2D(watchSkin, sourceUV);
   float surfaceOffset = (skin.g * 255.0 - 128.0) / 127.0 * watchSkinDepthScale;
+  // Hide strap that sits behind the observed front skin.
   if (skin.r > 0.5 && watchViewDepth > watchDepth - surfaceOffset + watchDepthMargin) discard;
-}
-if (watchSkinEnabled > 0.5 && watchBandEnabled > 0.5 && watchLocalZ < watchBandZ) {
-  // Strap fragments that leave the observed arm are not worn on it.
-  vec2 sourceUV = gl_FragCoord.xy / watchViewport;
-  sourceUV.y = 1.0 - sourceUV.y;
-  if (watchMirror > 0.5) sourceUV.x = 1.0 - sourceUV.x;
-  sourceUV = (sourceUV - 0.5) * watchCrop + 0.5;
-  float arm = max(texture2D(watchSkin, sourceUV).r, max(
-    max(texture2D(watchSkin, sourceUV + vec2(watchSkinTexel.x, 0.0)).r,
-        texture2D(watchSkin, sourceUV - vec2(watchSkinTexel.x, 0.0)).r),
-    max(texture2D(watchSkin, sourceUV + vec2(0.0, watchSkinTexel.y)).r,
-        texture2D(watchSkin, sourceUV - vec2(0.0, watchSkinTexel.y)).r)));
-  if (arm < 0.5) discard;
+  if (watchBandEnabled > 0.5 && watchLocalZ < watchBandZ) {
+    // Strap fragments that leave the observed arm are not worn on it.
+    float arm = max(skin.r, max(
+      max(texture2D(watchSkin, sourceUV + vec2(watchSkinTexel.x, 0.0)).r,
+          texture2D(watchSkin, sourceUV - vec2(watchSkinTexel.x, 0.0)).r),
+      max(texture2D(watchSkin, sourceUV + vec2(0.0, watchSkinTexel.y)).r,
+          texture2D(watchSkin, sourceUV - vec2(0.0, watchSkinTexel.y)).r)));
+    if (arm < 0.5) discard;
+  }
 }
 #include <alphatest_fragment>`);
         };
-        material.customProgramCacheKey = function () { return key.call(this) + "|watch-phone-wrist-arc-1"; };
+        material.customProgramCacheKey = function () { return key.call(this) + "|watch-phone-wrist-arc-2"; };
         material.needsUpdate = true;
       }
     });
@@ -123,17 +121,12 @@ if (watchSkinEnabled > 0.5 && watchBandEnabled > 0.5 && watchLocalZ < watchBandZ
     },
     setSurface(pose, view) {
       if (!currentMask || !pose) return surface;
-      // Geometric wrist arc already hides the rear strap; keep G neutral then.
-      if (uniforms.watchWristEnabled.value > 0.5) {
-        for (let i = 1; i < texture.image.data.length; i += 4) texture.image.data[i] = 128;
-        surface = { usable: true, sections: 0, geometric: true };
-        uniforms.watchSkinDepthScale.value = 0;
-        texture.needsUpdate = true;
-        return surface;
-      }
+      // Always build the observed front surface. Geometric arc alone used to
+      // skip this and leave a floating ring when the opening was wrong.
       surface = fillSkinSurface(texture.image.data, currentMask, pose, view);
       uniforms.watchSkinDepthScale.value = surface.usable ? pose.unitsPerMm * pose.wristMm : 0;
-      if (surface.usable && Number.isFinite(view.centerDepth)) uniforms.watchDepth.value = view.centerDepth;
+      if (Number.isFinite(view.centerDepth)) uniforms.watchDepth.value = view.centerDepth;
+      if (uniforms.watchWristEnabled.value > 0.5) surface = { ...surface, geometric: true };
       texture.needsUpdate = true;
       return surface;
     },

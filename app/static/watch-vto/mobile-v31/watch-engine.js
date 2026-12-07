@@ -7,7 +7,7 @@ import { createArmTracker } from "../arm-tracker.js?v=24";
 import { coverTransform, estimateWrist, createAnatomyCalibration } from "../wrist-math.js?v=28";
 import { DEFAULT_PROFILE, inspectGlb, validateProfile } from "../model-profile.js?v=23";
 import { detectBraceletOpening, inferWatchAlignment } from "./bracelet-fit.js?v=31";
-import { createSkinOcclusion } from "./skin-occlusion.js?v=31.5";
+import { createSkinOcclusion } from "./skin-occlusion.js?v=31.6";
 import { fitObservedForearm } from "../contour-fit.js?v=30";
 import { createPoseFilter } from "../pose-filter.js?v=24";
 import { createGpuTimer } from "../gpu-timer.js?v=29";
@@ -466,11 +466,20 @@ export async function createWatchTryOn(canvas) {
       openingOffset.multiply(watch.scale).applyQuaternion(rotation);
       watch.position.sub(openingOffset);
     }
-    // Hide the rear strap from the opening ellipse; clip strap pieces that
-    // leave the observed arm. Depth must follow the final watch transform.
-    skinOcclusion.setWrist(watch, fit ? occlusionOpening : null, camera.position);
+    // Always hide the rear strap. Prefer the measured bracelet opening; if the
+    // GLB has no hole, build an ellipse from the observed wrist size so a
+    // missing opening cannot leave the whole ring floating on the arm.
+    const sx = Math.abs(watch.scale.x) || scale.model;
+    const synthetic = {
+      center: [0, 0, 0],
+      radiusX: Math.max(0.08, 0.5 * scale.wrist / sx),
+      radiusZ: Math.max(0.05, 0.5 * scale.wrist * profile.wristDepthRatio / sx),
+    };
+    const wristOpening = fit ? occlusionOpening : synthetic;
+    skinOcclusion.setWrist(watch, wristOpening, camera.position);
     skinOcclusion.setBand(watch, fit
-      ? opening.center[2] + 0.8 * opening.radiusZ - profile.pivot[2] : NaN);
+      ? opening.center[2] + 0.8 * opening.radiusZ - profile.pivot[2]
+      : synthetic.radiusZ * 0.8);
     watch.visible = true;
     axes.visible = options.showAxes;
     skinOcclusion.setView(crop(), mirror, Math.max(1, Math.floor(width * pixelRatio)),
