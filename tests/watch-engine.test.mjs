@@ -141,10 +141,10 @@ test("phone selection never uses desktop window size, pixel ratio or Windows tou
   ]) assert.equal(isMobileTryOnDevice(device), false, JSON.stringify(device));
 });
 
-test("v32 hides the far case only for clear rear-camera clasp views and clears the cut in preview", async () => {
-  for (const [facingMode, turn, expected] of [
-    ["environment", 0, 0], ["environment", Math.PI / 2, 0],
-    ["environment", Math.PI, 1], ["user", Math.PI, 0],
+test("v32.3 applies 3D wrist-volume occlusion across all mobile rotations and clears it in preview", async () => {
+  for (const [facingMode, turn] of [
+    ["environment", 0], ["environment", Math.PI / 2],
+    ["environment", Math.PI], ["user", Math.PI],
   ]) {
     const s = await setup({ mobile: true, createEngine: createMobileV32 });
     try {
@@ -157,37 +157,40 @@ test("v32 hides the far case only for clear rear-camera clasp views and clears t
       await s.engine.startCamera({ facingMode });
       s.detections = [makeHand(turn)];
       s.tick(2000);
-      assert.equal(shader.uniforms.watchClaspFacing.value, expected, `${facingMode}, turn ${turn}`);
-      assert.equal(shader.uniforms.watchSkinEnabled.value, 0);
-      assert.match(shader.fragmentShader, /watchLocalZ >= watchBandZ\) discard/);
-      assert.match(shader.fragmentShader, /watchLocalZ <= watchOpeningZ/);
+      assert.equal(shader.uniforms.watchWristEnabled.value, 1, `${facingMode}, turn ${turn}`);
+      assert.equal(shader.uniforms.watchBandEnabled.value, 0);
+      if (facingMode === "environment") assert.equal(shader.uniforms.watchSkinEnabled.value, 0);
+      assert.match(shader.fragmentShader, /acrossCam < silhouette\) discard/);
       s.engine.stopCamera();
-      assert.equal(shader.uniforms.watchClaspFacing.value, 0);
+      assert.equal(shader.uniforms.watchWristEnabled.value, 0);
     } finally { s.engine.dispose(); }
   }
 });
 
-test("v32.2 mitigates synthetic edge-on size collapse only on the rear camera", async () => {
-  const measured = [];
+test("v32.3 prevents edge-on size collapse and diagonal forearm-axis drift on mobile", async () => {
   for (const facingMode of ["environment", "user"]) {
     const s = await setup({ mobile: true, createEngine: createMobileV32 });
     try {
       await s.engine.setModel(makeBraceletGlb());
       await s.engine.startCamera({ facingMode });
       for (let i = 0; i < 10; i++) s.tick(2000 + i * 100);
-      const start = s.watch().scale.y;
+      const startScale = s.watch().scale.y;
+      const startUp = s.watch().up.clone().set(0, 1, 0).applyQuaternion(s.watch().quaternion);
       const turned = makeHand(70 * Math.PI / 180);
       for (const i of [5, 17]) {
         turned.landmarks[i].y = .6 + (turned.landmarks[i].y - .6) * .52;
       }
+      // Simulate radial knuckle arch tilting 0->9 sideways during a wrist turn.
+      turned.landmarks[9].x += 0.08;
       s.detections = [turned];
       for (let i = 0; i < 20; i++) s.tick(3000 + i * 100);
       assert.equal(s.watch().visible, true);
-      measured.push(s.watch().scale.y / start);
+      const ratio = s.watch().scale.y / startScale;
+      assert.ok(ratio > 0.8 && ratio < 1.2, `${facingMode}: ${ratio}`);
+      const endUp = s.watch().up.clone().set(0, 1, 0).applyQuaternion(s.watch().quaternion);
+      assert.ok(startUp.dot(endUp) > 0.94, `${facingMode} axis dot: ${startUp.dot(endUp)}`);
     } finally { s.engine.dispose(); }
   }
-  assert.ok(measured[0] > .7 && measured[0] < 1, `rear: ${measured[0]}`);
-  assert.ok(measured[1] < .65, `front remains on the original sizing path: ${measured[1]}`);
 });
 
 test("legacy and prepared GLBs load through the real loader with normalized transforms", async () => {

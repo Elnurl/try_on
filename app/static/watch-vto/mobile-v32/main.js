@@ -1,4 +1,4 @@
-import { createWatchTryOn } from "./watch-engine.js?v=32.2";
+import { createWatchTryOn } from "./watch-engine.js?v=32.3";
 import { DEFAULT_PROFILE, inspectGlb, prepareGlb, validateProfile, resolveModelProfile } from "../model-profile.js?v=23";
 
 const $ = (id) => document.getElementById(id);
@@ -41,7 +41,7 @@ function onStatus(detail) {
   const live = detail.mode === "live";
   $("modeLabel").textContent = live ? "Canlı kamera" : "3D baxış · sürüşdürərək çevir";
   $("metrics").hidden = !live;
-  if (!live) $("performance").textContent = "v32.2 · Canlı kamera açıldıqda yenidən ölçüləcək.";
+  if (!live) $("performance").textContent = "v32.3 · Canlı kamera açıldıqda yenidən ölçüləcək.";
   $("hint").hidden = live && ["hand", "hand-arm"].includes(detail.status);
   $("hint").textContent = live
     ? "Əlini açıq saxla; bilək görünsün. Qolunu yavaşca çevir."
@@ -124,11 +124,11 @@ canvas.addEventListener("watch-metrics", (event) => {
     frameProcessMs, renderSubmitMs, renderGpuMs } = event.detail;
   $("metrics").textContent = `${fps} FPS${handedness ? handedness === "Right" ? " · sağ əl" : " · sol əl" : ""}`;
   const ms = (value) => Number.isFinite(value) ? `${Math.round(value)} ms` : "—";
-  const surface = { surface: "qol səthi", silhouette: "yalnız maska", none: "maska yoxdur" }[occlusion] || "—";
+  const surface = { "wrist-3d": "3D bilək həcmi", surface: "qol səthi", silhouette: "yalnız maska", none: "maska yoxdur" }[occlusion] || "—";
   const modelStatus = { original: "orijinal keyfiyyət", ready: "hazır", preparing: "hazırlanır", unchanged: "orijinal",
     unavailable: "optimallaşdırma açıla bilmədi", disposed: "bağlıdır" }[model?.status] || "—";
   $("performance").textContent = [
-    "v32.2", `əl ${delegates?.hand || "—"}: ${ms(timing?.handMs)}`,
+    "v32.3", `əl ${delegates?.hand || "—"}: ${ms(timing?.handMs)}`,
     `maska ${delegates?.skin || "—"}: ${ms(timing?.skinMs)}`,
     `kadr hazırlığı: ${ms(timing?.captureMs)}`, `ümumi ötürmə: ${ms(timing?.roundTripMs)}`,
     `oturuş/örtülmə: ${ms(frameProcessMs)}`, `çəkim əmrləri: ${ms(renderSubmitMs)}`,
