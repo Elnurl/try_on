@@ -8,7 +8,7 @@ test("only mobile devices get the v32 watch entry", () => {
     {userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)"},
     {userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X)", platform: "MacIntel", maxTouchPoints: 5},
     {userAgentData: {mobile: true}},
-  ]) assert.equal(watchEntry(device), "./mobile-v31/main.js?v=31.6");
+  ]) assert.equal(watchEntry(device), "./mobile-v31/main.js?v=31.5");
 
   for (const device of [
     {},
