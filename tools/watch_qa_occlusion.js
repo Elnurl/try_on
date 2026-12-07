@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { createSkinOcclusion } from "/static/watch-vto/skin-occlusion.js?v=28";
+import { createSkinOcclusion } from "/static/watch-vto/skin-occlusion.js?v=32";
 
 // Real framebuffer tests, including WebGL1 (common on mobile GPU fallbacks).
 export function runOcclusionChecks() {
@@ -77,6 +77,22 @@ export function runOcclusionChecks() {
       [.65, .5, black], [.5, .5, red], [.8, .1, green],
     ]);
     results.push({ name: "surface has actual observed skin sections", passed: surface.usable, glError: 0 });
+    const strap = new THREE.Mesh(new THREE.PlaneGeometry(.3, 2),
+      new THREE.MeshBasicMaterial({ color: 0x0000ff, toneMapped: false }));
+    strap.position.set(-.6, 0, .2); // Front strap segment crossing the arm edge.
+    const lug = new THREE.Mesh(new THREE.PlaneGeometry(.2, .2),
+      new THREE.MeshBasicMaterial({ color: 0xff00ff, toneMapped: false }));
+    lug.position.set(.6, .8, .8); // Case part outside the arm silhouette.
+    scene.add(strap, lug);
+    occlusion.install(strap); occlusion.install(lug);
+    occlusion.setMask(band);
+    occlusion.setBand(new THREE.Group(), .5);
+    check("strap is cut at the arm silhouette; case outside it stays", [
+      [.2, .5, [0, 0, 255]], [.2, .1, black], [.2, .9, black], [.8, .1, [255, 0, 255]], [.5, .5, red],
+    ]);
+    occlusion.setBand(null, NaN);
+    check("disabled band clipping leaves the strap untouched", [[.2, .1, [0, 0, 255]]]);
+    strap.geometry.dispose(); strap.material.dispose(); lug.geometry.dispose(); lug.material.dispose();
     report.push({ contextType, results, passed: results.every((r) => r.passed && r.glError === 0) });
     far.geometry.dispose(); far.material.dispose(); near.geometry.dispose(); near.material.dispose();
     buried.geometry.dispose(); buried.material.dispose();

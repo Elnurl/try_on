@@ -15,6 +15,11 @@ export function createSkinOcclusion() {
     watchViewport: { value: new THREE.Vector2(1, 1) },
     watchMirror: { value: 0 }, watchDepth: { value: 600 }, watchDepthMargin: { value: 0 },
     watchSkinDepthScale: { value: 0 },
+    watchSkinTexel: { value: new THREE.Vector2(1, 1) },
+    // A strap hugs the wrist, so band fragments outside the observed arm
+    // silhouette are hidden. The case (watch-local z above watchBandZ) is not.
+    watchInverse: { value: new THREE.Matrix4() },
+    watchBandEnabled: { value: 0 }, watchBandZ: { value: 0 },
   };
   const installed = new WeakSet();
   function install(root) {
@@ -28,13 +33,20 @@ export function createSkinOcclusion() {
           compile.call(this, shader, renderer);
           Object.assign(shader.uniforms, uniforms);
           shader.vertexShader = shader.vertexShader
-            .replace("#include <common>", "#include <common>\nvarying float watchViewDepth;")
-            .replace("#include <project_vertex>", "#include <project_vertex>\nwatchViewDepth = -mvPosition.z;");
+            .replace("#include <common>", `#include <common>
+varying float watchViewDepth;
+varying float watchLocalZ;
+uniform mat4 watchInverse;`)
+            .replace("#include <project_vertex>", `#include <project_vertex>
+watchViewDepth = -mvPosition.z;
+watchLocalZ = (watchInverse * modelMatrix * vec4(transformed, 1.0)).z;`);
           shader.fragmentShader = shader.fragmentShader.replace("#include <common>", `#include <common>
 varying float watchViewDepth;
+varying float watchLocalZ;
 uniform sampler2D watchSkin;
 uniform float watchSkinEnabled, watchMirror, watchDepth, watchDepthMargin, watchSkinDepthScale;
-uniform vec2 watchCrop, watchViewport;`).replace("#include <alphatest_fragment>", `
+uniform float watchBandEnabled, watchBandZ;
+uniform vec2 watchCrop, watchViewport, watchSkinTexel;`).replace("#include <alphatest_fragment>", `
 if (watchSkinEnabled > 0.5) {
   vec2 sourceUV = gl_FragCoord.xy / watchViewport;
   sourceUV.y = 1.0 - sourceUV.y;
@@ -43,10 +55,19 @@ if (watchSkinEnabled > 0.5) {
   vec4 skin = texture2D(watchSkin, sourceUV);
   float surfaceOffset = (skin.g * 255.0 - 128.0) / 127.0 * watchSkinDepthScale;
   if (skin.r > 0.5 && watchViewDepth > watchDepth - surfaceOffset + watchDepthMargin) discard;
+  if (watchBandEnabled > 0.5 && watchLocalZ < watchBandZ) {
+    // One mask texel of tolerance keeps the strap's own thickness at the edge.
+    float arm = max(skin.r, max(
+      max(texture2D(watchSkin, sourceUV + vec2(watchSkinTexel.x, 0.0)).r,
+          texture2D(watchSkin, sourceUV - vec2(watchSkinTexel.x, 0.0)).r),
+      max(texture2D(watchSkin, sourceUV + vec2(0.0, watchSkinTexel.y)).r,
+          texture2D(watchSkin, sourceUV - vec2(0.0, watchSkinTexel.y)).r)));
+    if (arm < 0.5) discard;
+  }
 }
 #include <alphatest_fragment>`);
         };
-        material.customProgramCacheKey = function () { return key.call(this) + "|watch-real-skin-surface-2"; };
+        material.customProgramCacheKey = function () { return key.call(this) + "|watch-real-skin-surface-3"; };
         material.needsUpdate = true;
       }
     });
@@ -67,6 +88,7 @@ if (watchSkinEnabled > 0.5) {
         texture.flipY = false; // Raw rows and shader UV both use source top-left.
         texture.unpackAlignment = 1;
         uniforms.watchSkin.value = texture;
+        uniforms.watchSkinTexel.value.set(1 / mask.width, 1 / mask.height);
       }
       const pixels = texture.image.data;
       for (let i = 0; i < mask.data.length; i++) {
@@ -91,6 +113,14 @@ if (watchSkinEnabled > 0.5) {
       uniforms.watchViewport.value.set(width, height);
       uniforms.watchDepth.value = depth;
       uniforms.watchDepthMargin.value = margin;
+    },
+    // object: the watch group; bandZ: watch-local z below which geometry is strap.
+    setBand(object, bandZ) {
+      uniforms.watchBandEnabled.value = object && Number.isFinite(bandZ) ? 1 : 0;
+      if (!uniforms.watchBandEnabled.value) return;
+      object.updateMatrixWorld(true);
+      uniforms.watchInverse.value.copy(object.matrixWorld).invert();
+      uniforms.watchBandZ.value = bandZ;
     },
     dispose() { texture.dispose(); },
   };

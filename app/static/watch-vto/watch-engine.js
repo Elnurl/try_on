@@ -7,7 +7,7 @@ import { createArmTracker } from "./arm-tracker.js?v=24";
 import { coverTransform, estimateWrist, createAnatomyCalibration } from "./wrist-math.js?v=28";
 import { DEFAULT_PROFILE, inspectGlb, validateProfile } from "./model-profile.js?v=23";
 import { detectBraceletOpening, inferWatchAlignment } from "./bracelet-fit.js?v=23";
-import { createSkinOcclusion } from "./skin-occlusion.js?v=28";
+import { createSkinOcclusion } from "./skin-occlusion.js?v=32";
 import { fitObservedForearm } from "./contour-fit.js?v=30";
 import { createPoseFilter } from "./pose-filter.js?v=24";
 import { createGpuTimer } from "./gpu-timer.js?v=29";
@@ -410,13 +410,23 @@ export async function createWatchTryOn(canvas) {
       throw error;
     }
   }
-  function chooseHand(detections) {
+  function chooseHand(detections, now) {
     let candidates = detections;
     if (options.hand !== "auto") candidates = candidates.filter((h) => h.handedness === options.hand);
     if (!candidates.length) return null;
     if (selected) {
-      // Remain locked to this wrist until camera/hand selection is reset.
-      candidates = candidates.filter((h) => h.handedness === selected.handedness);
+      // Stay on this wrist through short losses, but follow the user when only
+      // the other hand has been visible for a sustained period.
+      const same = candidates.filter((h) => h.handedness === selected.handedness);
+      if (!same.length && now - lastSeen > 600) {
+        selected = null;
+        hasPose = false;
+        poseFilter.reset();
+        lastRawPose = null;
+        watch.visible = false;
+        return chooseHand(candidates, now);
+      }
+      candidates = same;
       candidates.sort((a, b) => distance(a) - distance(b));
       if (!candidates.length) return null;
     } else candidates.sort((a, b) => b.score - a.score);
@@ -457,6 +467,7 @@ export async function createWatchTryOn(canvas) {
       openingOffset.multiply(watch.scale).applyQuaternion(rotation);
       watch.position.sub(openingOffset);
     }
+    skinOcclusion.setBand(watch, fit ? opening.center[2] + 0.8 * opening.radiusZ - profile.pivot[2] : NaN);
     watch.visible = true;
     axes.visible = options.showAxes;
     skinOcclusion.setView(crop(), mirror, Math.max(1, Math.floor(width * pixelRatio)),
@@ -482,7 +493,7 @@ export async function createWatchTryOn(canvas) {
         lastWarning = packet.warning;
         emit("watch-warning", { message: packet.warning });
       }
-      const hand = chooseHand(detections);
+      const hand = chooseHand(detections, now);
       sawHand = !!hand;
       if (hand) {
         if ((!packet || hands.inline) && options.useForearm && arm && now - lastArmAt >= 125) {

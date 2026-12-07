@@ -304,16 +304,19 @@ test("automatic selection does not jump to the other wrist during a short loss",
     s.tick(2250);
     assert.equal(s.watch().visible, false);
     s.tick(2800);
-    assert.equal(s.watch().visible, false, "a long loss does not switch wrists either");
-    s.engine.setOptions({ hand: "Left" });
-    s.tick(2900);
-    assert.equal(s.watch().visible, true, "an explicit hand selection releases the identity lock");
-    s.engine.setOptions({ hand: "Right" });
-    s.tick(3050);
-    assert.equal(s.watch().visible, false);
+    s.tick(2850);
+    assert.equal(s.watch().visible, true, "a sustained other hand takes over without restarting the camera");
     s.detections = [makeHand()];
+    s.tick(2900);
     s.tick(3100);
-    assert.equal(s.watch().visible, true);
+    assert.equal(s.watch().visible, false, "the new wrist is now held through a short loss");
+    s.detections = [makeHand(0, true)];
+    s.engine.setOptions({ hand: "Right" });
+    s.tick(3150);
+    assert.equal(s.watch().visible, false, "an explicit hand filter rejects the other wrist");
+    s.detections = [makeHand()];
+    s.tick(3200);
+    assert.equal(s.watch().visible, true, "an explicit hand selection releases the identity lock");
   } finally { s.engine.dispose(); }
 });
 test("front camera mirrors model geometry and video together; preview resets reflection", async () => {
