@@ -8,7 +8,7 @@ import { coverTransform, estimateWrist, createAnatomyCalibration } from "./wrist
 import { DEFAULT_PROFILE, inspectGlb, validateProfile } from "./model-profile.js?v=23";
 import { detectBraceletOpening, inferWatchAlignment } from "./bracelet-fit.js?v=34";
 import { createSkinOcclusion } from "./skin-occlusion.js?v=34";
-import { createSkinOcclusion as createMobileSkinOcclusion } from "./skin-occlusion-mobile.js?v=34";
+import { createSkinOcclusion as createMobileSkinOcclusion } from "./skin-occlusion-mobile.js?v=35";
 import { fitObservedForearm } from "./contour-fit.js?v=30";
 import { createPoseFilter } from "./pose-filter.js?v=24";
 import { createGpuTimer } from "./gpu-timer.js?v=29";
@@ -187,7 +187,7 @@ export async function createWatchTryOn(canvas) {
       modelMount.position.copy(center).multiplyScalar(-1 / span);
       const key = JSON.stringify(next.rotation);
       if (key !== openingKey) {
-        opening = detectBraceletOpening(modelMount, { contactProfile: mobileWristFit });
+        opening = detectBraceletOpening(modelMount);
         openingKey = key;
       }
       modelMount.position.sub(new THREE.Vector3(...next.pivot));
@@ -197,12 +197,9 @@ export async function createWatchTryOn(canvas) {
       if (next.autoFit && opening) axes.position.fromArray(opening.center).sub(new THREE.Vector3(...next.pivot));
     }
     profile = next;
-    occlusionOpening = opening ? { ...opening,
+    occlusionOpening = mobileWristFit && opening ? { ...opening,
       center: opening.center.map((v, i) => v - next.pivot[i]),
-      ...(opening.caseRegion ? { caseRegion: {
-        minX: opening.caseRegion.minX - next.pivot[0], maxX: opening.caseRegion.maxX - next.pivot[0],
-        backZ: opening.caseRegion.backZ - next.pivot[2],
-      } } : {}) } : null;
+    } : null;
     hasPose = false;
     poseFilter.reset();
     if (mode === "preview") framePreview();
@@ -487,9 +484,6 @@ export async function createWatchTryOn(canvas) {
     }
     if (mobileWristFit) {
       skinOcclusion.setWrist(watch, fit ? occlusionOpening : null, camera.position);
-    } else {
-      // Preserve the v32 desktop path, including front-camera mirroring.
-      skinOcclusion.setBand(watch, fit ? opening.center[2] + 0.8 * opening.radiusZ - profile.pivot[2] : NaN);
     }
     watch.visible = true;
     axes.visible = options.showAxes;
@@ -587,7 +581,9 @@ export async function createWatchTryOn(canvas) {
       frameStatus = hold ? "holding" : sawHand && options.requireContour ? "aligning" : "no-hand";
     }
     skinOcclusion.setMask(skin);
-    if (pose) skinOcclusion.setSurface(pose,
+    // Normal try-on uses the displayed wrist center depth, as before v28.
+    // A predicted front surface or holes in the mask must not eat front links.
+    if (pose && options.requireContour) skinOcclusion.setSurface(pose,
       { crop: crop(), mirror, ...planeSize(), depthRatio: profile.wristDepthRatio,
         centerDepth: 600 - pose.position[2] });
     // A neighboring contour can recover the anchor while the current wrist
@@ -616,7 +612,6 @@ export async function createWatchTryOn(canvas) {
           skinOcclusion.uniforms.watchWristEnabled?.value ? "estimated" :
           skinOcclusion.uniforms.watchSkinEnabled.value ? "silhouette" : "none",
         contour: watch.visible && !!lastRawPose?.contour, pixelRatio,
-        contactTrim: !!skinOcclusion.uniforms.watchContactEnabled?.value,
         model: { status: "original", active: false, originalTriangles: modelTriangles },
       });
       lastMetrics = now;

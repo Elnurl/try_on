@@ -1,17 +1,11 @@
 import * as THREE from "three";
 import { fillSkinSurface } from "./skin-surface.js?v=28";
 
-// Mobile-only estimated wrist depth and protected contact visibility cuts.
-// The desktop engine uses the unchanged v32 skin-occlusion.js instead.
+// Mobile-only bracelet visibility, in the displayed opening's local frame.
 export function createSkinOcclusion() {
   let texture = new THREE.DataTexture(new Uint8Array([0, 128, 0, 255]), 1, 1, THREE.RGBAFormat);
   let currentMask = null;
   let surface = { usable: false, sections: 0 };
-  const contactTexture = new THREE.DataTexture(new Uint8Array(32 * 4), 32, 1, THREE.RGBAFormat);
-  contactTexture.minFilter = contactTexture.magFilter = THREE.LinearFilter;
-  contactTexture.wrapS = THREE.RepeatWrapping;
-  contactTexture.unpackAlignment = 1;
-  let uploadedContact = null;
   const uniforms = {
     watchSkin: { value: texture }, watchSkinEnabled: { value: 0 },
     watchCrop: { value: new THREE.Vector2(1, 1) },
@@ -25,8 +19,6 @@ export function createSkinOcclusion() {
     watchWristCenter: { value: new THREE.Vector2() },
     watchWristRadii: { value: new THREE.Vector2(1, 1) },
     watchLocalCamera: { value: new THREE.Vector3() },
-    watchContactProfile: { value: contactTexture }, watchContactEnabled: { value: 0 },
-    watchCaseRegion: { value: new THREE.Vector3() },
   };
   const installed = new WeakSet();
   function install(root) {
@@ -60,39 +52,19 @@ uniform float watchBandEnabled, watchBandZ;
 uniform float watchWristEnabled;
 uniform vec2 watchWristCenter, watchWristRadii;
 uniform vec3 watchLocalCamera;
-uniform sampler2D watchContactProfile;
-uniform float watchContactEnabled;
-uniform vec3 watchCaseRegion;
 uniform vec2 watchCrop, watchViewport, watchSkinTexel;`).replace("#include <alphatest_fragment>", `
 if (watchWristEnabled > 0.5) {
   // Fragment-to-camera ray avoids distant-camera cancellation on mobile.
   vec2 q = (watchLocalXZ - watchWristCenter) / watchWristRadii;
-  if (watchContactEnabled > 0.5) {
-    bool rigidCase = watchLocalZ >= watchCaseRegion.z &&
-      watchLocalXZ.x >= watchCaseRegion.x && watchLocalXZ.x <= watchCaseRegion.y;
-    if (!rigidCase) {
-      float angle = atan(q.y, q.x);
-      float innerRadius = texture2D(watchContactProfile,
-        vec2(angle / 6.28318530718 + 0.015625, 0.5)).r * 2.0;
-      // Intentional BAND visibility cut; protect rigid case/clasp thickness.
-      if (innerRadius > 1.06) discard;
-    }
-  }
   vec2 ray = (watchLocalCamera.xz - watchLocalXZ) / watchWristRadii;
   float cameraDistance = length(ray);
   if (cameraDistance > 0.0001) {
-    vec2 direction = ray / cameraDistance;
-    float b = dot(q, direction);
-    float discriminant = b * b - dot(q, q) + 1.0;
-    if (discriminant > 0.0) {
-      float halfChord = sqrt(discriminant);
-      float entry = -b - halfChord;
-      float exitDistance = -b + halfChord;
-      if (exitDistance > 0.02 && max(entry, 0.0) < cameraDistance) discard;
-    }
+    // Keep a continuous camera-facing arc, even where the inner band
+    // radius differs from the estimated wrist. Retain the tangent edge.
+    if (dot(q, ray / cameraDistance) < -0.035) discard;
   }
 }
-if (watchSkinEnabled > 0.5) {
+if (watchWristEnabled < 0.5 && watchSkinEnabled > 0.5) {
   vec2 sourceUV = gl_FragCoord.xy / watchViewport;
   sourceUV.y = 1.0 - sourceUV.y;
   if (watchMirror > 0.5) sourceUV.x = 1.0 - sourceUV.x;
@@ -111,7 +83,7 @@ if (watchSkinEnabled > 0.5) {
 }
 #include <alphatest_fragment>`);
         };
-        material.customProgramCacheKey = function () { return key.call(this) + "|watch-real-skin-surface-5"; };
+        material.customProgramCacheKey = function () { return key.call(this) + "|watch-mobile-facing-arc-1"; };
         material.needsUpdate = true;
       }
     });
@@ -173,29 +145,13 @@ if (watchSkinEnabled > 0.5) {
         Number.isFinite(opening.radiusZ) && opening.radiusZ > 0 &&
         cameraPosition?.isVector3;
       uniforms.watchWristEnabled.value = valid ? 1 : 0;
-      uniforms.watchContactEnabled.value = 0;
       if (!valid) return;
       object.updateWorldMatrix(true, false);
       uniforms.watchInverse.value.copy(object.matrixWorld).invert();
       uniforms.watchLocalCamera.value.copy(cameraPosition).applyMatrix4(uniforms.watchInverse.value);
       uniforms.watchWristCenter.value.set(opening.center[0], opening.center[2]);
       uniforms.watchWristRadii.value.set(opening.radiusX, opening.radiusZ);
-      const region = opening.caseRegion, profile = opening.contactRadii;
-      if (region && [region.minX, region.maxX, region.backZ].every(Number.isFinite) &&
-          region.minX < region.maxX && profile?.length === 32 &&
-          profile.every((r) => Number.isFinite(r) && r > .5 && r < 2)) {
-        uniforms.watchContactEnabled.value = 1;
-        uniforms.watchCaseRegion.value.set(region.minX, region.maxX, region.backZ);
-        if (uploadedContact !== profile) {
-          for (let i = 0; i < 32; i++) {
-            contactTexture.image.data[i * 4] = Math.round(profile[i] / 2 * 255);
-            contactTexture.image.data[i * 4 + 3] = 255;
-          }
-          contactTexture.needsUpdate = true;
-          uploadedContact = profile;
-        }
-      }
     },
-    dispose() { texture.dispose(); contactTexture.dispose(); },
+    dispose() { texture.dispose(); },
   };
 }

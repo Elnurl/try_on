@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { createSkinOcclusion } from "/static/watch-vto/skin-occlusion-mobile.js?v=34";
+import { createSkinOcclusion } from "/static/watch-vto/skin-occlusion-mobile.js?v=35";
 
 // Real framebuffer tests, including WebGL1 (common on mobile GPU fallbacks).
 export function runOcclusionChecks() {
@@ -95,12 +95,12 @@ export function runOcclusionChecks() {
     occlusion.setMask(null);
     const opening = { center: [0, 0, 0], radiusX: .4, radiusZ: .25 };
     occlusion.setWrist(new THREE.Group(), opening, camera.position);
-    check("missing semantic mask still hides buried/rear metal, never foreground", [
-      [.6, .5, black], [.5, .5, red], [.8, .8, green],
+    check("missing semantic mask: keep the front arc, including an inset link; hide rear metal", [
+      [.65, .5, [255, 255, 0]], [.5, .5, red], [.8, .8, black],
     ]);
     occlusion.setMask({ width: 8, height: 8, data: new Uint8Array(64) });
     check("all-background mask cannot disable fitted wrist depth", [
-      [.6, .5, black], [.5, .5, red], [.8, .8, green],
+      [.65, .5, [255, 255, 0]], [.5, .5, red], [.8, .8, black],
     ]);
     occlusion.setWrist(null);
     check("preview restores the complete model", [[.6, .5, green], [.5, .5, red]]);
@@ -142,8 +142,8 @@ export function runOcclusionChecks() {
     for (let i = 2; i <= 9; i++) contactRadii[i] = 1.3;
     const contactOpening = { ...opening, contactRadii, caseRegion: { minX: -.3, maxX: .3, backZ: .3 } };
     occlusion.setWrist(wearable, contactOpening, camera.position);
-    check("inner-contact visibility cut removes loose foreground metal, protects rigid case",
-      [[.75, .35, black], [.5, .5, red]]);
+    check("loose foreground shoulder survives even with stale contact metadata",
+      [[.75, .35, [255, 255, 0]], [.5, .5, red]]);
     wearable.rotation.y = Math.PI;
     occlusion.setWrist(wearable, contactOpening, camera.position);
     check("outer clasp thickness is not misclassified as an inner contact gap", [[.5, .5, [0, 0, 255]]]);

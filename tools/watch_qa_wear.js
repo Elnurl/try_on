@@ -2,10 +2,11 @@
 // models are uploaded; /qa-model is served by watch_qa_server.py on localhost.
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { createSkinOcclusion } from "/static/watch-vto/skin-occlusion-mobile.js?v=34";
+import { createSkinOcclusion } from "/static/watch-vto/skin-occlusion-mobile.js?v=35";
+import { createSkinOcclusion as createDesktopOcclusion } from "/static/watch-vto/skin-occlusion.js?v=34";
 import { inferWatchAlignment, detectBraceletOpening } from "/static/watch-vto/bracelet-fit.js?v=34";
 
-export async function runWearChecks() {
+export async function runWearChecks({ desktop = false } = {}) {
   const { scene: original } = await new GLTFLoader().parseAsync(
     await (await fetch("/qa-model")).arrayBuffer(), "");
   const alignment = inferWatchAlignment(original);
@@ -33,7 +34,7 @@ export async function runWearChecks() {
     const bounds = new THREE.Box3().setFromObject(mount), size = bounds.getSize(new THREE.Vector3());
     mount.position.copy(bounds.getCenter(new THREE.Vector3())).multiplyScalar(-1 / size.x);
     mount.scale.setScalar(1 / size.x);
-    const opening = detectBraceletOpening(mount, { contactProfile: true });
+    const opening = detectBraceletOpening(mount);
     if (!opening) throw new Error("Original bracelet opening was lost");
     const watch = new THREE.Group(), scene = new THREE.Scene();
     watch.add(mount);
@@ -42,7 +43,8 @@ export async function runWearChecks() {
     light.position.set(-1, 2, 4); scene.add(light);
     const camera = new THREE.PerspectiveCamera(42, 1, .01, 20);
     camera.position.z = 5;
-    const occlusion = createSkinOcclusion();
+    const occlusion = desktop ? createDesktopOcclusion() : createSkinOcclusion();
+    const mask = { width: 32, height: 32, data: new Uint8Array(1024).fill(255) };
     occlusion.install(source);
     occlusion.setView({ x: 1, y: 1 }, false, 256, 256, camera.position.z, .015);
     const pixels = () => {
@@ -67,9 +69,10 @@ export async function runWearChecks() {
         watch.position.fromArray(opening.center).multiply(watch.scale)
           .applyEuler(watch.rotation).negate();
         occlusion.setMask(null);
-        occlusion.setWrist(null);
+        occlusion.setWrist?.(null);
         const full = pixels();
-        occlusion.setWrist(watch, opening, camera.position);
+        occlusion.setMask(mask);
+        occlusion.setWrist?.(watch, opening, camera.position);
         const worn = pixels();
         let hidden = 0, added = 0, changedRemaining = 0;
         for (let i = 3; i < full.length; i += 4) {
@@ -91,10 +94,27 @@ export async function runWearChecks() {
           if (full[index] > 127) frontBefore++;
           if (worn[index] > 127) frontAfter++;
         }
+        // A missing band midsection leaves significant disconnected islands,
+        // exactly the failure that the old "some pixels hidden" test rewarded.
+        const remaining = Uint8Array.from({ length: 256 * 256 }, (_, i) => worn[4*i+3] > 127);
+        const components = [];
+        for (let i=0; i<remaining.length; i++) {
+          if (!remaining[i]) continue;
+          const queue = [i]; remaining[i] = 0;
+          for (let j=0; j<queue.length; j++) {
+            const x=queue[j]%256, y=queue[j]>>8;
+            for(let yy=Math.max(0,y-1); yy<=Math.min(255,y+1); yy++)
+              for(let xx=Math.max(0,x-1); xx<=Math.min(255,x+1); xx++) {
+                const k=yy*256+xx;
+                if(remaining[k]) { remaining[k]=0; queue.push(k); }
+              }
+          }
+          if(queue.length>=4) components.push(queue.length);
+        }
         results.push({
           mirrored, turn, fullPixels: alphaCount(full), wornPixels: alphaCount(worn),
           hidden, added, changedRemaining, frontBefore, frontAfter, glError: gl.getError(),
-          passed: hidden > 0 && added === 0 && frontBefore > 0 && frontAfter === frontBefore,
+          components, passed: components.length === 1 && added === 0 && frontBefore > 0 && frontAfter === frontBefore,
         });
       }
     }

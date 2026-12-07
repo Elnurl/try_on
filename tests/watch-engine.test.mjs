@@ -673,7 +673,7 @@ test("estimated wrist occlusion follows the displayed opening without changing i
   }
 });
 
-test("desktop front/rear cameras retain v32 band clipping and never install phone cuts", async () => {
+test("desktop front/rear cameras never cut the foreground band by silhouette or inferred skin surface", async () => {
   for (const facingMode of ["user", "environment"]) {
     const s = await setup({ deviceRatio: 3 });
     try {
@@ -697,7 +697,8 @@ test("desktop front/rear cameras retain v32 band clipping and never install phon
       await s.engine.startCamera({ facingMode });
       s.tick(2000);
       assert.equal(s.watch().visible, true);
-      assert.equal(shader.uniforms.watchBandEnabled.value, 1);
+      assert.equal(shader.uniforms.watchBandEnabled.value, 0);
+      assert.equal(shader.uniforms.watchSkinDepthScale.value, 0);
       assert.ok(Number.isFinite(shader.uniforms.watchBandZ.value));
       s.engine.resize(320, 640);
       s.tick(2100);
