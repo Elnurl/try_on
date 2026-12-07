@@ -6,8 +6,8 @@ import { createHandTracker } from "./hand-tracker.js?v=29";
 import { createArmTracker } from "./arm-tracker.js?v=24";
 import { coverTransform, estimateWrist, createAnatomyCalibration } from "./wrist-math.js?v=28";
 import { DEFAULT_PROFILE, inspectGlb, validateProfile } from "./model-profile.js?v=23";
-import { detectBraceletOpening, inferWatchAlignment } from "./bracelet-fit.js?v=23";
-import { createSkinOcclusion } from "./skin-occlusion.js?v=32";
+import { detectBraceletOpening, inferWatchAlignment } from "./bracelet-fit.js?v=33";
+import { createSkinOcclusion } from "./skin-occlusion.js?v=33";
 import { fitObservedForearm } from "./contour-fit.js?v=30";
 import { createPoseFilter } from "./pose-filter.js?v=24";
 import { createGpuTimer } from "./gpu-timer.js?v=29";
@@ -80,7 +80,7 @@ export async function createWatchTryOn(canvas) {
   let modelTriangles = 0;
   let defaultProfile = validateProfile(DEFAULT_PROFILE);
   let modelSize = new THREE.Vector3(1, 1, 1);
-  let opening = null, openingKey = "";
+  let opening = null, openingKey = "", occlusionOpening = null;
   const anatomyByHand = new Map();
   let video = null, videoTexture = null, mirror = false, presented = null, presentationContext = null;
   let presentationBitmap = null, presentationIsBitmap = false;
@@ -146,6 +146,7 @@ export async function createWatchTryOn(canvas) {
   }
   function framePreview() {
     if (!modelMount) return;
+    skinOcclusion.setWrist(null);
     renderDirty = true;
     const { planeW, planeH } = planeSize();
     const size = Math.min(planeW * 0.6, planeH * 0.6 / Math.max(modelSize.y, modelSize.z, 1));
@@ -186,6 +187,12 @@ export async function createWatchTryOn(canvas) {
       if (next.autoFit && opening) axes.position.fromArray(opening.center).sub(new THREE.Vector3(...next.pivot));
     }
     profile = next;
+    occlusionOpening = opening ? { ...opening,
+      center: opening.center.map((v, i) => v - next.pivot[i]),
+      ...(opening.caseRegion ? { caseRegion: {
+        minX: opening.caseRegion.minX - next.pivot[0], maxX: opening.caseRegion.maxX - next.pivot[0],
+        backZ: opening.caseRegion.backZ - next.pivot[2],
+      } } : {}) } : null;
     hasPose = false;
     poseFilter.reset();
     if (mode === "preview") framePreview();
@@ -301,6 +308,7 @@ export async function createWatchTryOn(canvas) {
     selected = null;
     cachedArm = null;
     skinOcclusion.setMask(null);
+    skinOcclusion.setWrist(null);
     mode = modelMount ? "preview" : "idle";
     if (pixelRatio !== previewPixelRatio) {
       pixelRatio = previewPixelRatio;
@@ -467,7 +475,7 @@ export async function createWatchTryOn(canvas) {
       openingOffset.multiply(watch.scale).applyQuaternion(rotation);
       watch.position.sub(openingOffset);
     }
-    skinOcclusion.setBand(watch, fit ? opening.center[2] + 0.8 * opening.radiusZ - profile.pivot[2] : NaN);
+    skinOcclusion.setWrist(watch, fit ? occlusionOpening : null, camera.position);
     watch.visible = true;
     axes.visible = options.showAxes;
     skinOcclusion.setView(crop(), mirror, Math.max(1, Math.floor(width * pixelRatio)),
@@ -590,8 +598,10 @@ export async function createWatchTryOn(canvas) {
         timing: lastTiming, renderSubmitMs, renderGpuMs: gpuTimer.poll(),
         frameProcessMs, delegates: hands.delegates,
         occlusion: skinOcclusion.getSurface().usable ? "surface" :
+          skinOcclusion.uniforms.watchWristEnabled.value ? "estimated" :
           skinOcclusion.uniforms.watchSkinEnabled.value ? "silhouette" : "none",
         contour: watch.visible && !!lastRawPose?.contour, pixelRatio,
+        contactTrim: !!skinOcclusion.uniforms.watchContactEnabled.value,
         model: { status: "original", active: false, originalTriangles: modelTriangles },
       });
       lastMetrics = now;

@@ -193,7 +193,39 @@ export function detectBraceletOpening(model) {
       Math.hypot((p.x - origin.x) / radiusX, (p.z - origin.z) / radiusZ) - 1,
     ));
     if (errors.length < 12 || median(errors) > 0.15) return null;
-    return { center: origin.toArray(), radiusX, radiusZ };
+    // Keep the ACTUAL inner contact profile, not the metal's outer thickness.
+    // It lets the renderer distinguish a loose shoulder from a thick clasp.
+    const contactRadii = Array.from({ length: 32 }, (_, i) => {
+      const angle = i * Math.PI / 16;
+      const p = radialHit(radiusX * Math.cos(angle), radiusZ * Math.sin(angle));
+      return p ? Math.hypot((p.x - origin.x) / radiusX, (p.z - origin.z) / radiusZ) : NaN;
+    });
+    // A broad, nearly flat inner roof identifies the rigid caseback. A round
+    // bangle has no such roof and must not receive case/band visibility cuts.
+    const backZ = points[4].z, step = radiusX / 32;
+    const roof = Array.from({ length: 65 }, (_, i) => {
+      const x = origin.x + (i - 32) * step;
+      let z = Infinity;
+      for (let j = 0; j < section.length; j += 4) {
+        const x1 = section[j], z1 = section[j + 1], x2 = section[j + 2], z2 = section[j + 3];
+        if (Math.abs(x2 - x1) < 1e-10) continue;
+        const t = (x - x1) / (x2 - x1), hitZ = z1 + t * (z2 - z1);
+        if (t >= 0 && t <= 1 && hitZ > origin.z && hitZ < z) z = hitZ;
+      }
+      return Math.abs(z - backZ) <= .02 * radiusZ;
+    });
+    let left = 32, right = 32;
+    if (roof[32]) {
+      while (left > 0 && roof[left - 1]) left--;
+      while (right < 64 && roof[right + 1]) right++;
+    }
+    const caseRegion = roof[32] && (right - left) * step >= radiusX && left > 0 && right < 64
+      ? { minX: origin.x + (left - 32) * step - .18 * radiusX,
+        maxX: origin.x + (right - 32) * step + .18 * radiusX,
+        backZ: backZ - .03 * radiusZ } : null;
+    return { center: origin.toArray(), radiusX, radiusZ,
+      ...(caseRegion && contactRadii.every((r) => Number.isFinite(r) && r > .5 && r < 2)
+        ? { caseRegion, contactRadii } : {}) };
   } catch {
     // Unsupported/deformed geometry still remains usable in manual fit mode.
     return null;

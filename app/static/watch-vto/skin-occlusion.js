@@ -1,14 +1,19 @@
 import * as THREE from "three";
 import { fillSkinSurface } from "./skin-surface.js?v=28";
 
-// The real skin silhouette determines where to occlude. Its observed sections
-// supply an approximate front surface, not a measured RGB-camera depth map.
+// Combine observed skin with opening-aligned estimated wrist depth. Neither
+// the observed sections nor the analytic fallback is a measured camera depth.
 export function createSkinOcclusion() {
   // RED uploads require WebGL2. RGBA also works on mobile/WebGL1 renderers;
   // an unsupported RED upload silently left every rear strap fragment visible.
   let texture = new THREE.DataTexture(new Uint8Array([0, 128, 0, 255]), 1, 1, THREE.RGBAFormat);
   let currentMask = null;
   let surface = { usable: false, sections: 0 };
+  const contactTexture = new THREE.DataTexture(new Uint8Array(32 * 4), 32, 1, THREE.RGBAFormat);
+  contactTexture.minFilter = contactTexture.magFilter = THREE.LinearFilter;
+  contactTexture.wrapS = THREE.RepeatWrapping;
+  contactTexture.unpackAlignment = 1;
+  let uploadedContact = null;
   const uniforms = {
     watchSkin: { value: texture }, watchSkinEnabled: { value: 0 },
     watchCrop: { value: new THREE.Vector2(1, 1) },
@@ -20,6 +25,12 @@ export function createSkinOcclusion() {
     // silhouette are hidden. The case (watch-local z above watchBandZ) is not.
     watchInverse: { value: new THREE.Matrix4() },
     watchBandEnabled: { value: 0 }, watchBandZ: { value: 0 },
+    watchWristEnabled: { value: 0 },
+    watchWristCenter: { value: new THREE.Vector2() },
+    watchWristRadii: { value: new THREE.Vector2(1, 1) },
+    watchLocalCamera: { value: new THREE.Vector3() },
+    watchContactProfile: { value: contactTexture }, watchContactEnabled: { value: 0 },
+    watchCaseRegion: { value: new THREE.Vector3() },
   };
   const installed = new WeakSet();
   function install(root) {
@@ -36,17 +47,62 @@ export function createSkinOcclusion() {
             .replace("#include <common>", `#include <common>
 varying float watchViewDepth;
 varying float watchLocalZ;
+varying vec2 watchLocalXZ;
 uniform mat4 watchInverse;`)
             .replace("#include <project_vertex>", `#include <project_vertex>
 watchViewDepth = -mvPosition.z;
-watchLocalZ = (watchInverse * modelMatrix * vec4(transformed, 1.0)).z;`);
+vec3 watchLocalPosition = (watchInverse * modelMatrix * vec4(transformed, 1.0)).xyz;
+watchLocalZ = watchLocalPosition.z;
+watchLocalXZ = watchLocalPosition.xz;`);
           shader.fragmentShader = shader.fragmentShader.replace("#include <common>", `#include <common>
 varying float watchViewDepth;
 varying float watchLocalZ;
+varying vec2 watchLocalXZ;
 uniform sampler2D watchSkin;
 uniform float watchSkinEnabled, watchMirror, watchDepth, watchDepthMargin, watchSkinDepthScale;
 uniform float watchBandEnabled, watchBandZ;
+uniform float watchWristEnabled;
+uniform vec2 watchWristCenter, watchWristRadii;
+uniform vec3 watchLocalCamera;
+uniform sampler2D watchContactProfile;
+uniform float watchContactEnabled;
+uniform vec3 watchCaseRegion;
 uniform vec2 watchCrop, watchViewport, watchSkinTexel;`).replace("#include <alphatest_fragment>", `
+if (watchWristEnabled > 0.5) {
+  // Ray from this fragment TOWARD the camera, in the fitted opening's frame.
+  // A positive intersection hides only geometry behind/inside the estimated
+  // wrist. No "lower half of the model" cut: the clasp stays when palm-up.
+  // Starting at the fragment avoids subtracting camera-distance-squared
+  // values (which lost precision on mobile GPUs).
+  vec2 q = (watchLocalXZ - watchWristCenter) / watchWristRadii;
+  if (watchContactEnabled > 0.5) {
+    bool rigidCase = watchLocalZ >= watchCaseRegion.z &&
+      watchLocalXZ.x >= watchCaseRegion.x && watchLocalXZ.x <= watchCaseRegion.y;
+    if (!rigidCase) {
+      float angle = atan(q.y, q.x);
+      float innerRadius = texture2D(watchContactProfile,
+        vec2(angle / 6.28318530718 + 0.015625, 0.5)).r * 2.0;
+      // Intentional BAND visibility trimming, not a measured-depth claim.
+      // Test the actual INNER contact radius so clasp/metal thickness does
+      // not get mistaken for a loose segment. The rigid case is held out.
+      if (innerRadius > 1.06) discard;
+    }
+  }
+  vec2 ray = (watchLocalCamera.xz - watchLocalXZ) / watchWristRadii;
+  float cameraDistance = length(ray);
+  if (cameraDistance > 0.0001) {
+    vec2 direction = ray / cameraDistance;
+    float b = dot(q, direction);
+    float discriminant = b * b - dot(q, q) + 1.0;
+    if (discriminant > 0.0) {
+      float halfChord = sqrt(discriminant);
+      float entry = -b - halfChord;
+      float exitDistance = -b + halfChord;
+      // 2% normalized surface tolerance avoids erasing contact faces.
+      if (exitDistance > 0.02 && max(entry, 0.0) < cameraDistance) discard;
+    }
+  }
+}
 if (watchSkinEnabled > 0.5) {
   vec2 sourceUV = gl_FragCoord.xy / watchViewport;
   sourceUV.y = 1.0 - sourceUV.y;
@@ -67,7 +123,7 @@ if (watchSkinEnabled > 0.5) {
 }
 #include <alphatest_fragment>`);
         };
-        material.customProgramCacheKey = function () { return key.call(this) + "|watch-real-skin-surface-3"; };
+        material.customProgramCacheKey = function () { return key.call(this) + "|watch-real-skin-surface-5"; };
         material.needsUpdate = true;
       }
     });
@@ -122,6 +178,39 @@ if (watchSkinEnabled > 0.5) {
       uniforms.watchInverse.value.copy(object.matrixWorld).invert();
       uniforms.watchBandZ.value = bandZ;
     },
-    dispose() { texture.dispose(); },
+    // Estimated wrist depth, aligned with the EXACT displayed, filtered model.
+    // It is not a measured camera depth map. Real mask depth remains additive.
+    // opening coordinates must include the same pivot shift as the model.
+    setWrist(object, opening, cameraPosition) {
+      const valid = object && opening?.center?.length === 3 &&
+        opening.center.every(Number.isFinite) &&
+        Number.isFinite(opening.radiusX) && opening.radiusX > 0 &&
+        Number.isFinite(opening.radiusZ) && opening.radiusZ > 0 &&
+        cameraPosition?.isVector3;
+      uniforms.watchWristEnabled.value = valid ? 1 : 0;
+      uniforms.watchContactEnabled.value = 0;
+      if (!valid) return;
+      object.updateWorldMatrix(true, false);
+      uniforms.watchInverse.value.copy(object.matrixWorld).invert();
+      uniforms.watchLocalCamera.value.copy(cameraPosition).applyMatrix4(uniforms.watchInverse.value);
+      uniforms.watchWristCenter.value.set(opening.center[0], opening.center[2]);
+      uniforms.watchWristRadii.value.set(opening.radiusX, opening.radiusZ);
+      const region = opening.caseRegion, profile = opening.contactRadii;
+      if (region && [region.minX, region.maxX, region.backZ].every(Number.isFinite) &&
+          region.minX < region.maxX && profile?.length === 32 &&
+          profile.every((r) => Number.isFinite(r) && r > .5 && r < 2)) {
+        uniforms.watchContactEnabled.value = 1;
+        uniforms.watchCaseRegion.value.set(region.minX, region.maxX, region.backZ);
+        if (uploadedContact !== profile) {
+          for (let i = 0; i < 32; i++) {
+            contactTexture.image.data[i * 4] = Math.round(profile[i] / 2 * 255);
+            contactTexture.image.data[i * 4 + 3] = 255;
+          }
+          contactTexture.needsUpdate = true;
+          uploadedContact = profile;
+        }
+      }
+    },
+    dispose() { texture.dispose(); contactTexture.dispose(); },
   };
 }

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { createSkinOcclusion } from "/static/watch-vto/skin-occlusion.js?v=32";
+import { createSkinOcclusion } from "/static/watch-vto/skin-occlusion.js?v=33";
 
 // Real framebuffer tests, including WebGL1 (common on mobile GPU fallbacks).
 export function runOcclusionChecks() {
@@ -92,6 +92,65 @@ export function runOcclusionChecks() {
     ]);
     occlusion.setBand(null, NaN);
     check("disabled band clipping leaves the strap untouched", [[.2, .1, [0, 0, 255]]]);
+    occlusion.setMask(null);
+    const opening = { center: [0, 0, 0], radiusX: .4, radiusZ: .25 };
+    occlusion.setWrist(new THREE.Group(), opening, camera.position);
+    check("missing semantic mask still hides buried/rear metal, never foreground", [
+      [.6, .5, black], [.5, .5, red], [.8, .8, green],
+    ]);
+    occlusion.setMask({ width: 8, height: 8, data: new Uint8Array(64) });
+    check("all-background mask cannot disable fitted wrist depth", [
+      [.6, .5, black], [.5, .5, red], [.8, .8, green],
+    ]);
+    occlusion.setWrist(null);
+    check("preview restores the complete model", [[.6, .5, green], [.5, .5, red]]);
+
+    scene.children.forEach((node) => { node.visible = false; });
+    const wearable = new THREE.Group();
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(.2, .2),
+      new THREE.MeshBasicMaterial({ color: 0xff0000, side: THREE.DoubleSide, toneMapped: false }));
+    const clasp = new THREE.Mesh(new THREE.PlaneGeometry(.2, .2),
+      new THREE.MeshBasicMaterial({ color: 0x0000ff, side: THREE.DoubleSide, toneMapped: false }));
+    face.position.z = .45; clasp.position.z = -.45;
+    wearable.add(face, clasp); scene.add(wearable); occlusion.install(wearable);
+    occlusion.setMask(null);
+    for (const reflected of [false, true]) {
+      wearable.scale.set(reflected ? -1 : 1, 1, .7);
+      for (const turn of [0, Math.PI / 4, Math.PI, -Math.PI / 4]) {
+        wearable.rotation.set(0, turn, .4);
+        occlusion.setWrist(wearable, opening, camera.position);
+        const front = turn === Math.PI ? clasp : face;
+        const back = turn === Math.PI ? face : clasp;
+        const xy = (mesh) => {
+          const point = mesh.getWorldPosition(new THREE.Vector3()).project(camera);
+          return [(point.x + 1) / 2, (1 - point.y) / 2];
+        };
+        check(`fitted depth preserves ${turn === Math.PI ? "palm clasp" : "dial"}; turn=${turn}, mirror=${reflected}`, [
+          [...xy(front), turn === Math.PI ? [0, 0, 255] : red],
+          ...(Math.abs(turn) === Math.PI / 4 ? [[...xy(back), black]] : []),
+        ]);
+      }
+    }
+    wearable.rotation.set(0, 0, 0); wearable.scale.setScalar(1);
+    const loose = new THREE.Mesh(new THREE.PlaneGeometry(.12, .12),
+      new THREE.MeshBasicMaterial({ color: 0xffff00, toneMapped: false, side: THREE.DoubleSide }));
+    loose.position.set(.5, .3, .3); wearable.add(loose); occlusion.install(loose);
+    occlusion.setWrist(wearable, opening, camera.position);
+    check("regression: rear-only depth cannot hide a genuinely foreground loose shoulder",
+      [[.75, .35, [255, 255, 0]], [.5, .5, red]]);
+    const contactRadii = Array(32).fill(1);
+    for (let i = 2; i <= 9; i++) contactRadii[i] = 1.3;
+    const contactOpening = { ...opening, contactRadii, caseRegion: { minX: -.3, maxX: .3, backZ: .3 } };
+    occlusion.setWrist(wearable, contactOpening, camera.position);
+    check("inner-contact visibility cut removes loose foreground metal, protects rigid case",
+      [[.75, .35, black], [.5, .5, red]]);
+    wearable.rotation.y = Math.PI;
+    occlusion.setWrist(wearable, contactOpening, camera.position);
+    check("outer clasp thickness is not misclassified as an inner contact gap", [[.5, .5, [0, 0, 255]]]);
+    wearable.rotation.y = 0; occlusion.setWrist(null);
+    check("full loose product returns in preview", [[.75, .35, [255, 255, 0]], [.5, .5, red]]);
+    loose.geometry.dispose(); loose.material.dispose();
+    face.geometry.dispose(); face.material.dispose(); clasp.geometry.dispose(); clasp.material.dispose();
     strap.geometry.dispose(); strap.material.dispose(); lug.geometry.dispose(); lug.material.dispose();
     report.push({ contextType, results, passed: results.every((r) => r.passed && r.glError === 0) });
     far.geometry.dispose(); far.material.dispose(); near.geometry.dispose(); near.material.dispose();

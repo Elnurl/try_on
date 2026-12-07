@@ -100,8 +100,10 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
-        elif route in ("/qa-occlusion.js", "/qa-model-checks.js"):
-            script = "watch_qa_occlusion.js" if route == "/qa-occlusion.js" else "watch_qa_model.js"
+        elif route in ("/qa-occlusion.js", "/qa-model-checks.js", "/qa-wear.js"):
+            script = {"/qa-occlusion.js": "watch_qa_occlusion.js",
+                      "/qa-model-checks.js": "watch_qa_model.js",
+                      "/qa-wear.js": "watch_qa_wear.js"}[route]
             body = (Path(__file__).parent / script).read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "application/javascript")

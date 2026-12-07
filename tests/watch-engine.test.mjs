@@ -610,8 +610,50 @@ test("without a real mask the model is not clipped by invented arm geometry", as
     const shader = { uniforms: {}, vertexShader: "", fragmentShader: "" };
     material.onBeforeCompile(shader);
     assert.equal(shader.uniforms.watchSkinEnabled.value, 0);
+    assert.equal(shader.uniforms.watchWristEnabled.value, 0, "a solid product without an opening is never treated as a wrist");
     assert.equal(s.renderer.scene.children.some((n) => n.geometry?.type === "CylinderGeometry"), false);
   } finally { s.engine.dispose(); }
+});
+
+test("estimated wrist occlusion follows the displayed opening without changing its pose", async () => {
+  for (const facingMode of ["environment", "user"]) {
+    const s = await setup();
+    try {
+      await s.engine.setModel(makeBraceletGlb());
+      const profile = { ...s.engine.getProfile(), pivot: [.08, .04, -.03] };
+      s.engine.configure(profile);
+      s.tick(1800, false);
+      const mesh = s.watch().children.find((n) => n.type === "Group").children[0].children[0];
+      const geometry = mesh.geometry, material = mesh.material;
+      const shader = { uniforms: {}, vertexShader: "", fragmentShader: "" };
+      material.onBeforeCompile(shader);
+      const u = shader.uniforms;
+      assert.equal(u.watchWristEnabled.value, 0, "full original model remains visible in preview");
+      await s.engine.startCamera({ facingMode });
+      s.tick(2000);
+      assert.equal(s.watch().visible, true, "missing semantic mask must not hide the watch");
+      assert.equal(u.watchSkinEnabled.value, 0);
+      assert.equal(u.watchBandEnabled.value, 0, "absence of skin is not a reason to cut foreground metal");
+      assert.equal(u.watchWristEnabled.value, 1, "rear depth still works without a skin mask");
+      const THREE = await import(threeUrl);
+      const localCenter = new THREE.Vector3(u.watchWristCenter.value.x, -profile.pivot[1],
+        u.watchWristCenter.value.y).applyMatrix4(s.watch().matrixWorld);
+      localCenter.toArray().forEach((value, i) => near(value, s.engine.getWristAnchor()[i]));
+      const camera = u.watchLocalCamera.value.clone().applyMatrix4(s.watch().matrixWorld);
+      camera.toArray().forEach((value, i) => near(value, [0, 0, 600][i]));
+      assert.equal(mesh.geometry, geometry);
+      assert.equal(mesh.material, material);
+      s.engine.configure({ ...profile, autoFit: false });
+      s.tick(2050);
+      assert.equal(u.watchWristEnabled.value, 0, "manual non-wrist placement preserves existing behavior");
+      s.engine.configure(profile);
+      s.tick(2100);
+      assert.equal(u.watchWristEnabled.value, 1);
+      s.engine.stopCamera();
+      assert.equal(u.watchWristEnabled.value, 0, "preview never inherits camera-only clipping");
+      assert.equal(s.watch().visible, true);
+    } finally { s.engine.dispose(); }
+  }
 });
 
 test("realistic page mode never presents landmark-only placement as a worn watch", async () => {
