@@ -12,6 +12,7 @@ import { fitObservedForearm } from "../contour-fit.js?v=30";
 import { createPoseFilter } from "../pose-filter.js?v=24";
 import { createGpuTimer } from "../gpu-timer.js?v=29";
 import { repairForearmMask } from "../forearm-mask.js?v=30";
+import { rollStableScale } from "./roll-scale.js?v=31.2";
 
 function disposeObject(object) {
   const geometries = new Set(), materials = new Set(), textures = new Set();
@@ -506,6 +507,7 @@ export async function createWatchTryOn(canvas) {
         const view = { crop: crop(), mirror, ...planeSize(), depthRatio: profile.wristDepthRatio,
           previousPose: track.forearm && timestamp - track.forearm.timestamp <= 300 ? track.forearm.pose : null };
         pose = estimateWrist(hand, forearm, { ...view, anatomy, continuity });
+        pose = rollStableScale(pose, hand.landmarks, view, track);
         skin = repairForearmMask(skin, pose, view);
         pose = fitObservedForearm(pose, skin, view);
         if (pose?.contour) {
@@ -548,7 +550,7 @@ export async function createWatchTryOn(canvas) {
           pose = bridged;
         }
       }
-      const hold = hasPose && (!!pose || (!options.requireContour && age <= 180));
+      const hold = hasPose && (!!pose || (!options.requireContour && age <= 450));
       watch.visible = hold;
       frameStatus = hold ? "holding" : sawHand && options.requireContour ? "aligning" : "no-hand";
     }
