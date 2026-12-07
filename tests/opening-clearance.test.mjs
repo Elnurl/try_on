@@ -89,7 +89,7 @@ test("a round bangle without a rigid case never gets a case/band trimming classi
   const bangle = new THREE.Mesh(geometry, material);
   bangle.rotation.x = Math.PI / 2;
   try {
-    const measured = detectBraceletOpening(bangle);
+    const measured = detectBraceletOpening(bangle, { contactProfile: true });
     assert.ok(measured);
     assert.equal(measured.caseRegion, undefined);
     assert.equal(measured.contactRadii, undefined);
@@ -118,7 +118,10 @@ test("exact local Orient GLB retains its independently inferred axes and opening
   const size = box.getSize(new THREE.Vector3()), center = box.getCenter(new THREE.Vector3());
   group.scale.setScalar(1 / size.x);
   group.position.copy(center).multiplyScalar(-1 / size.x);
-  const measured = detectBraceletOpening(group);
+  const desktop = detectBraceletOpening(group);
+  assert.deepEqual(Object.keys(desktop).sort(), ["center", "radiusX", "radiusZ"]);
+  const measured = detectBraceletOpening(group, { contactProfile: true });
+  assert.deepEqual({ center: measured.center, radiusX: measured.radiusX, radiusZ: measured.radiusZ }, desktop);
   assert.ok(measured);
   opening.center.forEach((v, i) => near(measured.center[i], v, 1e-6));
   near(measured.radiusX, opening.radiusX, 1e-6);

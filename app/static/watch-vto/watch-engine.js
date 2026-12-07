@@ -6,8 +6,9 @@ import { createHandTracker } from "./hand-tracker.js?v=29";
 import { createArmTracker } from "./arm-tracker.js?v=24";
 import { coverTransform, estimateWrist, createAnatomyCalibration } from "./wrist-math.js?v=28";
 import { DEFAULT_PROFILE, inspectGlb, validateProfile } from "./model-profile.js?v=23";
-import { detectBraceletOpening, inferWatchAlignment } from "./bracelet-fit.js?v=33";
-import { createSkinOcclusion } from "./skin-occlusion.js?v=33";
+import { detectBraceletOpening, inferWatchAlignment } from "./bracelet-fit.js?v=34";
+import { createSkinOcclusion } from "./skin-occlusion.js?v=34";
+import { createSkinOcclusion as createMobileSkinOcclusion } from "./skin-occlusion-mobile.js?v=34";
 import { fitObservedForearm } from "./contour-fit.js?v=30";
 import { createPoseFilter } from "./pose-filter.js?v=24";
 import { createGpuTimer } from "./gpu-timer.js?v=29";
@@ -33,7 +34,16 @@ function disposeObject(object) {
   geometries.forEach((v) => v.dispose());
 }
 
+// Do not use viewport size, DPR or generic touch support: touch-screen PCs
+// and resized desktop windows must retain the original desktop renderer.
+export function isMobileTryOnDevice(device = globalThis.navigator) {
+  const ua = device?.userAgent || "";
+  return device?.userAgentData?.mobile === true || /Android|iPhone|iPad|iPod/i.test(ua) ||
+    ((device?.platform === "MacIntel" || /Macintosh/i.test(ua)) && device?.maxTouchPoints > 1);
+}
+
 export async function createWatchTryOn(canvas) {
+  const mobileWristFit = isMobileTryOnDevice();
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
   const gpuTimer = createGpuTimer(renderer.getContext?.());
   const previewPixelRatio = Math.min(devicePixelRatio || 1, 2);
@@ -67,7 +77,7 @@ export async function createWatchTryOn(canvas) {
   axes.renderOrder = 5;
   watch.add(axes);
   watch.visible = false;
-  const skinOcclusion = createSkinOcclusion();
+  const skinOcclusion = mobileWristFit ? createMobileSkinOcclusion() : createSkinOcclusion();
   const poseFilter = createPoseFilter();
   const controls = new OrbitControls(camera, canvas);
   controls.enablePan = false;
@@ -146,7 +156,7 @@ export async function createWatchTryOn(canvas) {
   }
   function framePreview() {
     if (!modelMount) return;
-    skinOcclusion.setWrist(null);
+    skinOcclusion.setWrist?.(null);
     renderDirty = true;
     const { planeW, planeH } = planeSize();
     const size = Math.min(planeW * 0.6, planeH * 0.6 / Math.max(modelSize.y, modelSize.z, 1));
@@ -177,7 +187,7 @@ export async function createWatchTryOn(canvas) {
       modelMount.position.copy(center).multiplyScalar(-1 / span);
       const key = JSON.stringify(next.rotation);
       if (key !== openingKey) {
-        opening = detectBraceletOpening(modelMount);
+        opening = detectBraceletOpening(modelMount, { contactProfile: mobileWristFit });
         openingKey = key;
       }
       modelMount.position.sub(new THREE.Vector3(...next.pivot));
@@ -308,7 +318,7 @@ export async function createWatchTryOn(canvas) {
     selected = null;
     cachedArm = null;
     skinOcclusion.setMask(null);
-    skinOcclusion.setWrist(null);
+    skinOcclusion.setWrist?.(null);
     mode = modelMount ? "preview" : "idle";
     if (pixelRatio !== previewPixelRatio) {
       pixelRatio = previewPixelRatio;
@@ -475,7 +485,12 @@ export async function createWatchTryOn(canvas) {
       openingOffset.multiply(watch.scale).applyQuaternion(rotation);
       watch.position.sub(openingOffset);
     }
-    skinOcclusion.setWrist(watch, fit ? occlusionOpening : null, camera.position);
+    if (mobileWristFit) {
+      skinOcclusion.setWrist(watch, fit ? occlusionOpening : null, camera.position);
+    } else {
+      // Preserve the v32 desktop path, including front-camera mirroring.
+      skinOcclusion.setBand(watch, fit ? opening.center[2] + 0.8 * opening.radiusZ - profile.pivot[2] : NaN);
+    }
     watch.visible = true;
     axes.visible = options.showAxes;
     skinOcclusion.setView(crop(), mirror, Math.max(1, Math.floor(width * pixelRatio)),
@@ -598,10 +613,10 @@ export async function createWatchTryOn(canvas) {
         timing: lastTiming, renderSubmitMs, renderGpuMs: gpuTimer.poll(),
         frameProcessMs, delegates: hands.delegates,
         occlusion: skinOcclusion.getSurface().usable ? "surface" :
-          skinOcclusion.uniforms.watchWristEnabled.value ? "estimated" :
+          skinOcclusion.uniforms.watchWristEnabled?.value ? "estimated" :
           skinOcclusion.uniforms.watchSkinEnabled.value ? "silhouette" : "none",
         contour: watch.visible && !!lastRawPose?.contour, pixelRatio,
-        contactTrim: !!skinOcclusion.uniforms.watchContactEnabled.value,
+        contactTrim: !!skinOcclusion.uniforms.watchContactEnabled?.value,
         model: { status: "original", active: false, originalTriangles: modelTriangles },
       });
       lastMetrics = now;

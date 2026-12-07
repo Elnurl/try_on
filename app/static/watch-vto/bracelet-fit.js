@@ -122,7 +122,7 @@ export function inferWatchAlignment(source) {
 
 // Inspect the actual empty strap opening, not the outer bounding box (which
 // includes the dial and crown). The model must already use the canonical Y axis.
-export function detectBraceletOpening(model) {
+export function detectBraceletOpening(model, { contactProfile = false } = {}) {
   model.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(model);
   const size = box.getSize(new THREE.Vector3());
@@ -193,6 +193,8 @@ export function detectBraceletOpening(model) {
       Math.hypot((p.x - origin.x) / radiusX, (p.z - origin.z) / radiusZ) - 1,
     ));
     if (errors.length < 12 || median(errors) > 0.15) return null;
+    // Desktop/inferred alignment retains the original v32 result and work.
+    if (!contactProfile) return { center: origin.toArray(), radiusX, radiusZ };
     // Keep the ACTUAL inner contact profile, not the metal's outer thickness.
     // It lets the renderer distinguish a loose shoulder from a thick clasp.
     const contactRadii = Array.from({ length: 32 }, (_, i) => {

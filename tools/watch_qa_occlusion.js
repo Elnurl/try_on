@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { createSkinOcclusion } from "/static/watch-vto/skin-occlusion.js?v=33";
+import { createSkinOcclusion } from "/static/watch-vto/skin-occlusion-mobile.js?v=34";
 
 // Real framebuffer tests, including WebGL1 (common on mobile GPU fallbacks).
 export function runOcclusionChecks() {

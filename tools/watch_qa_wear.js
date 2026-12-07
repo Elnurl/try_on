@@ -2,8 +2,8 @@
 // models are uploaded; /qa-model is served by watch_qa_server.py on localhost.
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { createSkinOcclusion } from "/static/watch-vto/skin-occlusion.js?v=33";
-import { inferWatchAlignment, detectBraceletOpening } from "/static/watch-vto/bracelet-fit.js?v=33";
+import { createSkinOcclusion } from "/static/watch-vto/skin-occlusion-mobile.js?v=34";
+import { inferWatchAlignment, detectBraceletOpening } from "/static/watch-vto/bracelet-fit.js?v=34";
 
 export async function runWearChecks() {
   const { scene: original } = await new GLTFLoader().parseAsync(
@@ -33,7 +33,7 @@ export async function runWearChecks() {
     const bounds = new THREE.Box3().setFromObject(mount), size = bounds.getSize(new THREE.Vector3());
     mount.position.copy(bounds.getCenter(new THREE.Vector3())).multiplyScalar(-1 / size.x);
     mount.scale.setScalar(1 / size.x);
-    const opening = detectBraceletOpening(mount);
+    const opening = detectBraceletOpening(mount, { contactProfile: true });
     if (!opening) throw new Error("Original bracelet opening was lost");
     const watch = new THREE.Group(), scene = new THREE.Scene();
     watch.add(mount);

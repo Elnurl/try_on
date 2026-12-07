@@ -2,6 +2,7 @@
 // replaced. Install vendored Three first via app.vendor_assets.ensure_three().
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { registerHooks } from "node:module";
 import { makeGlb, makeHand, makeBraceletGlb } from "./fixtures/watch-glb.mjs";
 import { DEFAULT_PROFILE, prepareGlb } from "../app/static/watch-vto/model-profile.js";
@@ -53,7 +54,7 @@ registerHooks({
     return next(specifier, context);
   },
 });
-const { createWatchTryOn } = await import("../app/static/watch-vto/watch-engine.js");
+const { createWatchTryOn, isMobileTryOnDevice } = await import("../app/static/watch-vto/watch-engine.js");
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} ≠ ${b}`);
 const deferred = () => {
   let resolve, reject;
@@ -122,6 +123,22 @@ async function setup({ mobile = false, deviceRatio = 1 } = {}) {
   state.watch = () => state.renderer.scene.children.find((n) => n.type === "Group");
   return state;
 }
+
+test("phone selection never uses desktop window size, pixel ratio or Windows touch support", () => {
+  for (const device of [
+    { userAgent: "Mozilla/5.0 (Linux; Android 15) Chrome/142" },
+    { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)" },
+    { userAgent: "Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X)" },
+    { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X)", platform: "MacIntel", maxTouchPoints: 5 },
+    { userAgentData: { mobile: true } },
+  ]) assert.equal(isMobileTryOnDevice(device), true, JSON.stringify(device));
+  for (const device of [
+    undefined, {}, { userAgent: "Node test" },
+    { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", maxTouchPoints: 10 },
+    { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X)", platform: "MacIntel", maxTouchPoints: 0 },
+    { userAgent: "Mozilla/5.0 (X11; Linux x86_64)", userAgentData: { mobile: false } },
+  ]) assert.equal(isMobileTryOnDevice(device), false, JSON.stringify(device));
+});
 
 test("legacy and prepared GLBs load through the real loader with normalized transforms", async () => {
   const s = await setup();
@@ -610,14 +627,14 @@ test("without a real mask the model is not clipped by invented arm geometry", as
     const shader = { uniforms: {}, vertexShader: "", fragmentShader: "" };
     material.onBeforeCompile(shader);
     assert.equal(shader.uniforms.watchSkinEnabled.value, 0);
-    assert.equal(shader.uniforms.watchWristEnabled.value, 0, "a solid product without an opening is never treated as a wrist");
+    assert.equal(shader.uniforms.watchWristEnabled, undefined, "desktop never installs the mobile wrist shader");
     assert.equal(s.renderer.scene.children.some((n) => n.geometry?.type === "CylinderGeometry"), false);
   } finally { s.engine.dispose(); }
 });
 
 test("estimated wrist occlusion follows the displayed opening without changing its pose", async () => {
   for (const facingMode of ["environment", "user"]) {
-    const s = await setup();
+    const s = await setup({ mobile: true });
     try {
       await s.engine.setModel(makeBraceletGlb());
       const profile = { ...s.engine.getProfile(), pivot: [.08, .04, -.03] };
@@ -651,6 +668,47 @@ test("estimated wrist occlusion follows the displayed opening without changing i
       assert.equal(u.watchWristEnabled.value, 1);
       s.engine.stopCamera();
       assert.equal(u.watchWristEnabled.value, 0, "preview never inherits camera-only clipping");
+      assert.equal(s.watch().visible, true);
+    } finally { s.engine.dispose(); }
+  }
+});
+
+test("desktop front/rear cameras retain v32 band clipping and never install phone cuts", async () => {
+  for (const facingMode of ["user", "environment"]) {
+    const s = await setup({ deviceRatio: 3 });
+    try {
+      await s.engine.setModel(makeBraceletGlb());
+      s.tick(1800, false);
+      const mesh = s.watch().children.find((n) => n.type === "Group").children[0].children[0];
+      const geometry = mesh.geometry, material = mesh.material;
+      const shader = { uniforms: {}, vertexShader: "#include <common>\n#include <project_vertex>",
+        fragmentShader: "#include <common>\n#include <alphatest_fragment>" };
+      material.onBeforeCompile(shader);
+      // Independent snapshots compiled from the original v32 implementation.
+      assert.equal(createHash("sha256").update(shader.vertexShader).digest("hex"),
+        "2e0b601f50a72c2dd4c3904bd113f69cba40904b5601e90499fabb7bb3c30321");
+      assert.equal(createHash("sha256").update(shader.fragmentShader).digest("hex"),
+        "dfdd89e82b1e77711363d56c3575e8fe97122979d6b69eb53edafb4a1ec5809e");
+      assert.equal(shader.uniforms.watchWristEnabled, undefined);
+      assert.equal(shader.uniforms.watchContactProfile, undefined);
+      assert.equal(shader.fragmentShader.includes("watchWrist"), false);
+      assert.equal(shader.fragmentShader.includes("watchContact"), false);
+      assert.ok(material.customProgramCacheKey().endsWith("|watch-real-skin-surface-3"));
+      await s.engine.startCamera({ facingMode });
+      s.tick(2000);
+      assert.equal(s.watch().visible, true);
+      assert.equal(shader.uniforms.watchBandEnabled.value, 1);
+      assert.ok(Number.isFinite(shader.uniforms.watchBandZ.value));
+      s.engine.resize(320, 640);
+      s.tick(2100);
+      assert.equal(shader.uniforms.watchWristEnabled, undefined, "a narrow desktop window remains desktop");
+      assert.equal(mesh.geometry, geometry);
+      assert.equal(mesh.material, material);
+      s.engine.configure({ ...s.engine.getProfile(), autoFit: false });
+      s.tick(2200);
+      assert.equal(shader.uniforms.watchBandEnabled.value, 0, "manual fit keeps the original v32 behavior");
+      s.engine.stopCamera();
+      s.tick(2300, false);
       assert.equal(s.watch().visible, true);
     } finally { s.engine.dispose(); }
   }
