@@ -115,3 +115,73 @@ test("mobile deadband pose filter suppresses 24fps handheld tremor while trackin
   }
   assert.ok(moved.position[0] > 95, `tracked fast motion x=${moved.position[0]}`);
 });
+
+test("forearmState updates immediately without feedback-loop freeze when forearm swings to a new angle", () => {
+  const anatomy = createMobileAnatomy();
+  const forearmState = createForearmState();
+  const continuity = {};
+
+  function rotatedHand(inPlaneDeg, rollRad = 0) {
+    const h = makeHand(rollRad);
+    const rad = inPlaneDeg * Math.PI / 180;
+    const c = Math.cos(rad), s = Math.sin(rad);
+    h.landmarks = h.landmarks.map((p) => {
+      const dx = p.x - 0.5, dy = p.y - 0.6;
+      return { x: 0.5 + dx * c - dy * s, y: 0.6 + dx * s + dy * c, z: p.z };
+    });
+    return h;
+  }
+
+  for (let i = 0; i < 6; i++) {
+    const h = rotatedHand(-40, 0);
+    estimateMobileWrist(h, null, { ...view, anatomy: anatomy.update(h, view), continuity, forearmState, now: 1000 + i * 60 });
+  }
+  let swung = null;
+  for (let i = 0; i < 6; i++) {
+    const h = rotatedHand(-5, 0);
+    swung = estimateMobileWrist(h, null, { ...view, anatomy: anatomy.update(h, view), continuity, forearmState, now: 1400 + i * 60 });
+  }
+  const swungDeg = Math.atan2(swung.basis.y[1], swung.basis.y[0]) * 180 / Math.PI;
+  // makeHand(0) points upward (+90 deg when rotatedHand(0)), so rotatedHand(-5) points ~95 deg vs rotatedHand(-40) ~130 deg
+  const ref = rotatedHand(-5, 0);
+  const cold = estimateMobileWrist(ref, null, { ...view, anatomy: null, continuity: {}, forearmState: null, now: 2000 });
+  const coldDeg = Math.atan2(cold.basis.y[1], cold.basis.y[0]) * 180 / Math.PI;
+  assert.ok(Math.abs(swungDeg - coldDeg) < 4, `swungDeg=${swungDeg}, coldDeg=${coldDeg}`);
+});
+
+test("edge-on temporal continuity suppresses single-frame 180-degree worldLandmarks roll inversion without blocking 360-degree turn", () => {
+  const anatomy = createMobileAnatomy();
+  const forearmState = createForearmState();
+  const continuity = {};
+
+  // Smooth 18-step 360-degree wrist rotation (20 deg per step at 60ms) never flips 180 deg.
+  let prev = null;
+  for (let step = 0; step <= 18; step++) {
+    const angle = (step * 20) * Math.PI / 180;
+    const h = makeHand(angle);
+    const now = 1000 + step * 60;
+    const pose = estimateMobileWrist(h, null, { ...view, anatomy: anatomy.update(h, view), continuity, forearmState, now });
+    assert.ok(pose);
+    if (prev) {
+      const cosStep = 0.5 * (
+        prev.basis.x[0] * pose.basis.x[0] + prev.basis.x[1] * pose.basis.x[1] + prev.basis.x[2] * pose.basis.x[2] +
+        prev.basis.z[0] * pose.basis.z[0] + prev.basis.z[1] * pose.basis.z[1] + prev.basis.z[2] * pose.basis.z[2]
+      );
+      assert.ok(cosStep > 0.75, `step=${step} cosStep=${cosStep}`);
+    }
+    prev = pose;
+  }
+
+  // Inject a single-frame 180-degree worldLandmarks inversion at 88 deg edge-on: continuity suppresses it!
+  const beforeEdge = makeHand(86 * Math.PI / 180);
+  const pBefore = estimateMobileWrist(beforeEdge, null, { ...view, anatomy: anatomy.update(beforeEdge, view), continuity, forearmState, now: 2200 });
+  const glitchedEdge = makeHand((88 + 180) * Math.PI / 180);
+  glitchedEdge.landmarks = makeHand(88 * Math.PI / 180).landmarks;
+  const pGlitched = estimateMobileWrist(glitchedEdge, null, { ...view, anatomy: anatomy.update(glitchedEdge, view), continuity, forearmState, now: 2260 });
+  const cosRecovery = 0.5 * (
+    pBefore.basis.x[0] * pGlitched.basis.x[0] + pBefore.basis.x[1] * pGlitched.basis.x[1] + pBefore.basis.x[2] * pGlitched.basis.x[2] +
+    pBefore.basis.z[0] * pGlitched.basis.z[0] + pBefore.basis.z[1] * pGlitched.basis.z[1] + pBefore.basis.z[2] * pGlitched.basis.z[2]
+  );
+  assert.ok(cosRecovery > 0.9, `suppressed 180-deg edge-on glitch cosRecovery=${cosRecovery}`);
+});
+

@@ -1,19 +1,21 @@
-// Mobile-dedicated pose stabilizer with handheld-camera tremor deadbands.
-// Subtracts physiological + MediaPipe landmark noise floors before accelerating
-// smoothing, keeping the watch rock-steady at rest while tracking real motion fast.
-const TELEPORT_WIDTHS = 1.2;
-const MAX_TURN = 75 * Math.PI / 180;
-const MAX_LOG_SCALE_STEP = Math.log(1.32);
-const SHORT_FRAME_MS = 150;
+// Mobile-dedicated innovation-driven pose stabilizer.
+// Uses displacement innovation (|pose - filtered|) rather than raw finite-difference
+// velocity so 18-24fps MediaPipe white noise stays locked inside a sub-pixel
+// tremor deadband while genuine arm motion or wrist rotation snaps tightly to
+// the synchronized worker frame without visible lag or mid-turn rejection.
+const TELEPORT_WIDTHS = 1.45;
+const MAX_TURN = 135 * Math.PI / 180;
+const MAX_LOG_SCALE_STEP = Math.log(1.38);
+const SHORT_FRAME_MS = 320;
 const RESET_GAP_MS = 1200;
-const CONFIRM_OBSERVATIONS = 3;
+const CONFIRM_OBSERVATIONS = 2;
 const MAX_SMOOTHING_DT = 0.1;
-const VELOCITY_TAU = 0.11;
+const VELOCITY_TAU = 0.12;
 
-// [stationaryTauSec, movingMinTauSec, velocityGain, deadbandSpeed]
-const POSITION_SMOOTHING = [0.22, 0.018, 2.8, 0.55];
-const ROTATION_SMOOTHING = [0.26, 0.022, 0.75, 0.95];
-const SCALE_SMOOTHING = [0.36, 0.055, 3.2, 0.45];
+// [stationaryTauSec, movingMinTauSec, innovationGain, innovationDeadband]
+const POSITION_SMOOTHING = [0.34, 0.012, 55, 0.028];
+const ROTATION_SMOOTHING = [0.36, 0.015, 28, 0.040];
+const SCALE_SMOOTHING = [0.42, 0.045, 26, 0.025];
 
 const dot = (a, b) => a.reduce((sum, v, i) => sum + v * b[i], 0);
 const norm = (v) => Math.hypot(...v);
@@ -169,17 +171,20 @@ export function createPoseFilter() {
       velocity.rotation = mix(velocity.rotation, measured.rotation, velocityAlpha);
       velocity.scale += (measured.scale - velocity.scale) * velocityAlpha;
 
-      const positionSpeed = norm(velocity.position) / raw.size;
+      const posInnovation = norm(difference(pose.position, filtered.position)) / Math.max(raw.size, 1e-6);
+      const rotInnovation = angleBetween(pose.rotation, filtered.rotation);
       filtered.position = mix(filtered.position, pose.position,
-        adaptiveAlpha(smoothingDt, positionSpeed, POSITION_SMOOTHING));
+        adaptiveAlpha(smoothingDt, posInnovation, POSITION_SMOOTHING));
       filtered.rotation = slerp(filtered.rotation, pose.rotation,
-        adaptiveAlpha(smoothingDt, norm(velocity.rotation), ROTATION_SMOOTHING));
+        adaptiveAlpha(smoothingDt, rotInnovation, ROTATION_SMOOTHING));
 
       scaleHistory = confirmed
         ? [pose.logSize, pose.logSize, pose.logSize, pose.logSize, pose.logSize]
         : [...scaleHistory.slice(1), pose.logSize];
-      const scaleAlpha = adaptiveAlpha(smoothingDt, Math.abs(velocity.scale), SCALE_SMOOTHING);
-      filtered.logSize += (median(scaleHistory) - filtered.logSize) * scaleAlpha;
+      const targetLogSize = median(scaleHistory);
+      const scaleInnovation = Math.abs(targetLogSize - filtered.logSize);
+      const scaleAlpha = adaptiveAlpha(smoothingDt, scaleInnovation, SCALE_SMOOTHING);
+      filtered.logSize += (targetLogSize - filtered.logSize) * scaleAlpha;
       raw = pose;
       acceptedAt = timestampMs;
       return snapshot(true);

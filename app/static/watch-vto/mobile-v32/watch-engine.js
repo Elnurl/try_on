@@ -2,15 +2,15 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { createHandTracker } from "./hand-tracker.js?v=32.4";
+import { createHandTracker } from "./hand-tracker.js?v=32.5";
 import { createArmTracker } from "../arm-tracker.js?v=24";
 import { coverTransform } from "../wrist-math.js?v=28";
-import { estimateMobileWrist, createMobileAnatomy, createForearmState } from "./wrist-pose.js?v=32.4";
+import { estimateMobileWrist, createMobileAnatomy, createForearmState } from "./wrist-pose.js?v=32.5";
 import { DEFAULT_PROFILE, inspectGlb, validateProfile } from "../model-profile.js?v=23";
 import { detectBraceletOpening, inferWatchAlignment } from "./bracelet-fit.js?v=23";
-import { createSkinOcclusion } from "./skin-occlusion.js?v=32.4";
+import { createSkinOcclusion } from "./skin-occlusion.js?v=32.5";
 import { fitObservedForearm } from "../contour-fit.js?v=30";
-import { createPoseFilter } from "./pose-filter.js?v=32.4";
+import { createPoseFilter } from "./pose-filter.js?v=32.5";
 import { createGpuTimer } from "../gpu-timer.js?v=29";
 import { repairForearmMask } from "../forearm-mask.js?v=30";
 
@@ -422,8 +422,21 @@ export async function createWatchTryOn(canvas) {
     if (!candidates.length) return null;
     if (selected) {
       const same = candidates.filter((h) =>
-        h.handedness === selected.handedness && h.score >= 0.35 && distance(h) < 0.28);
-      if (!same.length && now - lastSeen > 550) {
+        h.handedness === selected.handedness && h.score >= 0.18 && distance(h) < 0.28);
+      if (same.length) {
+        same.sort((a, b) => distance(a) - distance(b));
+        return same[0];
+      }
+      // Edge-on wrist profiles can momentarily flip MediaPipe's handedness label
+      // on 1-2 frames while the wrist stays at the exact same screen location.
+      if (options.hand === "auto" && now - lastSeen <= 380) {
+        const nearby = candidates.filter((h) => h.score >= 0.24 && distance(h) < 0.13);
+        if (nearby.length) {
+          nearby.sort((a, b) => distance(a) - distance(b));
+          return { ...nearby[0], handedness: selected.handedness };
+        }
+      }
+      if (now - lastSeen > 550) {
         const previous = anatomyByHand.get(selected.handedness);
         previous?.forearmState?.reset();
         selected = null;
@@ -433,8 +446,7 @@ export async function createWatchTryOn(canvas) {
         watch.visible = false;
         return chooseHand(candidates, now);
       }
-      same.sort((a, b) => distance(a) - distance(b));
-      return same[0] || null;
+      return null;
     }
     const confident = candidates.filter((h) => h.score >= 0.65);
     if (!confident.length) return null;
@@ -454,10 +466,10 @@ export async function createWatchTryOn(canvas) {
     const wristSize = unitScale * wristMm;
     const fit = profile.autoFit && opening;
     const targetScale = fit ? wristSize / (2 * opening.radiusX * 1.015) : unitScale * profile.modelWidthMm;
-    const effectiveDepth = profile.wristDepthRatio === DEFAULT_PROFILE.wristDepthRatio ? 0.55 : profile.wristDepthRatio;
+    const effectiveDepth = profile.wristDepthRatio === DEFAULT_PROFILE.wristDepthRatio ? 0.60 : profile.wristDepthRatio;
     const rawDepthFactor = fit ? effectiveDepth * opening.radiusX / opening.radiusZ : 1;
     const depthFactor = fit && profile.wristDepthRatio === DEFAULT_PROFILE.wristDepthRatio
-      ? Math.min(0.88, rawDepthFactor)
+      ? Math.min(0.85, rawDepthFactor)
       : rawDepthFactor;
     const filtered = poseFilter.update({
       position: targetPos.toArray(),
@@ -543,7 +555,7 @@ export async function createWatchTryOn(canvas) {
           pose = fitObservedForearm(pose, skin, view);
         }
         if (pose && (!options.requireContour || pose.contour) && place(pose, timestamp)) {
-          track.continuity = { ...continuity, normal: [...pose.basis.z] };
+          track.continuity = { ...continuity, x: [...pose.basis.x], z: [...pose.basis.z], normal: [...pose.basis.z], at: timestamp };
           if (pose.contour) track.forearm = { pose, timestamp };
           lastRawPose = pose;
           selected = { handedness: hand.handedness, x: hand.landmarks[0].x, y: hand.landmarks[0].y };
