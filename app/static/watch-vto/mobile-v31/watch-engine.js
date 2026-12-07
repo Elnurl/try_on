@@ -12,6 +12,7 @@ import { fitObservedForearm } from "../contour-fit.js?v=30";
 import { createPoseFilter } from "../pose-filter.js?v=24";
 import { createGpuTimer } from "../gpu-timer.js?v=29";
 import { repairForearmMask } from "../forearm-mask.js?v=30";
+import { createColorSkin } from "./color-skin.js?v=31.1";
 
 function disposeObject(object) {
   const geometries = new Set(), materials = new Set(), textures = new Set();
@@ -69,6 +70,7 @@ export async function createWatchTryOn(canvas) {
   watch.visible = false;
   const skinOcclusion = createSkinOcclusion();
   const poseFilter = createPoseFilter();
+  const colorSkin = createColorSkin();
   const controls = new OrbitControls(camera, canvas);
   controls.enablePan = false;
   controls.enableDamping = true;
@@ -515,6 +517,17 @@ export async function createWatchTryOn(canvas) {
           if (refined !== skin) {
             skin = refined;
             pose = fitObservedForearm(pose, skin, view);
+          }
+        }
+        if (pose && !pose.contour) {
+          let colorMask = null;
+          try {
+            colorMask = colorSkin(packet?.frame || video, hand.landmarks, skin);
+          } catch { /* An unreadable frame keeps the landmark-only pose. */ }
+          const colorPose = colorMask && fitObservedForearm(pose, colorMask, view);
+          if (colorPose?.contour) {
+            pose = colorPose;
+            skin = colorMask;
           }
         }
         if (pose && (!options.requireContour || pose.contour) && place(pose, timestamp)) {
