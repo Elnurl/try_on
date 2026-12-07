@@ -76,13 +76,35 @@ export function createForearmState() {
   };
 }
 
+// How openly the palm triangle (wrist, index, pinky knuckles) faces the camera:
+// 1 = flat dorsal/palmar view, 0 = edge-on. Shared by the pose estimate and the
+// handedness lock so both judge "flat" identically.
+export function palmFlatWeight(landmarks, { crop, mirror = false, planeW, planeH }) {
+  if (![0, 5, 9, 17].every((i) => valid(landmarks?.[i]))) return 0;
+  const project = (p) => {
+    const [x, y] = imagePoint(p, crop, mirror);
+    return [(x - 0.5) * planeW, (0.5 - y) * planeH, 0];
+  };
+  const wrist = project(landmarks[0]);
+  const index = sub(project(landmarks[5]), wrist), pinky = sub(project(landmarks[17]), wrist);
+  const middle = sub(project(landmarks[9]), wrist);
+  const areaQuality = Math.abs(cross(index, pinky)[2]) / Math.max(length(index) * length(pinky), 1e-8);
+  const flatness2D = length(sub(pinky, index)) / Math.max(length(middle), length(index), 1e-6);
+  return smoothstep(0.48, 0.68, flatness2D) * smoothstep(0.18, 0.38, areaQuality);
+}
+
 export function estimateMobileWrist(hand, forearm, {
   crop, mirror = false, planeW, planeH, handedness = hand.handedness, anatomy = null,
-  continuity = null, forearmState = null, now = 0,
+  continuity = null, forearmState = null, now = 0, detectedHandedness = handedness,
 }) {
   const lm = hand?.landmarks;
   if (![0, 5, 9, 17].every((i) => valid(lm?.[i]))) return null;
-  const basis = wristBasis(hand.worldLandmarks, handedness, mirror, forearm?.world);
+  // The 3D landmarks and the handedness label of one frame come from the same
+  // network interpretation. On edge-on views the label can flicker; pairing the
+  // locked label with the other interpretation's depth turns the watch upside
+  // down, so the 3D frame is always built with the frame's own label. The locked
+  // handedness still decides the 2D winding in unambiguous flat views below.
+  const basis = wristBasis(hand.worldLandmarks, detectedHandedness, mirror, forearm?.world);
   if (!basis) return null;
   const project = (p) => {
     const [x, y] = imagePoint(p, crop, mirror);
@@ -113,7 +135,11 @@ export function estimateMobileWrist(hand, forearm, {
   const imageDorsalZ = signedArea * (handedness === "Left" ? 1 : -1) * (mirror ? -1 : 1);
   // Only override worldLandmarks depth sign when the 2D palm triangle is genuinely
   // flat and unambiguous; never carry a sticky sign flip into edge-on rotations.
-  const unambiguousFlat = areaQuality > 0.36 && flatness2D > 0.50 && Math.abs(basis.z[2]) > 0.24;
+  // A frame whose own label disagrees with the locked hand is a mid-turn flicker
+  // far more often than a real change; its winding would be read with the wrong
+  // hand, so such frames rely on their self-consistent 3D frame and continuity.
+  const unambiguousFlat = detectedHandedness === handedness &&
+    areaQuality > 0.36 && flatness2D > 0.50 && Math.abs(basis.z[2]) > 0.24;
   if (unambiguousFlat && imageDorsalZ * basis.z[2] < 0) {
     basis.x = mul(basis.x, -1);
     basis.z = mul(basis.z, -1);
@@ -194,6 +220,25 @@ export function estimateMobileWrist(hand, forearm, {
       sinRoll = Math.sign(sinRoll) * maxAbsSin;
       cosRoll = Math.sign(cosRoll) * Math.sqrt(Math.max(0, 1 - sinRoll * sinRoll));
     }
+    // Converse bound: a palm whose 2D breadth has collapsed is being seen
+    // edge-on, whatever the depth network claims. Without this a blurred turning
+    // hand reported "flat" 3D roll with a random facing sign, and the watch hung
+    // below the wrist until the next flat view.
+    const maxAbsCos = clamp(cos2D + 0.22, 0.22, 1);
+    if (Math.abs(cosRoll) > maxAbsCos) {
+      // Both roll signs of such a contradicted frame are noise (its 3D roll is
+      // near zero). Which narrow edge faces the camera comes from the image
+      // landmarks' own depth order of the index and little-finger knuckles, which
+      // stayed correct where the world landmarks did not; the slight tilt toward
+      // the camera keeps the side of the last pose instead of rocking per frame.
+      const knuckleDepth = Number.isFinite(lm[5].z) && Number.isFinite(lm[17].z)
+        ? (lm[17].z - lm[5].z) * (detectedHandedness === "Left" ? 1 : -1) * (mirror ? -1 : 1) : 0;
+      const recent = continuity?.z && Number.isFinite(continuity.at) &&
+        now >= continuity.at && now - continuity.at <= 400 && Math.abs(continuity.z[2]) > 0.05;
+      cosRoll = (recent ? Math.sign(continuity.z[2]) : Math.sign(cosRoll) || 1) * maxAbsCos;
+      sinRoll = (Math.abs(knuckleDepth) > 0.03 ? Math.sign(knuckleDepth) : Math.sign(sinRoll) || 1) *
+        Math.sqrt(Math.max(0, 1 - cosRoll * cosRoll));
+    }
 
     const x = add(mul(across, cosRoll), [0, 0, sinRoll]);
     const z = unit(cross(x, along));
@@ -201,17 +246,26 @@ export function estimateMobileWrist(hand, forearm, {
     basis.x = x;
     basis.y = [...along];
     basis.z = z;
+    let flipStreak = 0;
     if (unambiguousFlat && Math.abs(basis.z[2]) > 0.24 && imageDorsalZ * basis.z[2] < 0) {
       basis.x = mul(basis.x, -1);
       basis.z = mul(basis.z, -1);
     } else if (!unambiguousFlat && continuity?.x && continuity?.z &&
         Number.isFinite(continuity.at) && now >= continuity.at && now - continuity.at <= 400) {
       const cosStep = 0.5 * (dot(continuity.x, basis.x) + dot(continuity.z, basis.z));
+      // Bridge brief 180-degree depth glitches, but never let one bad frame pin
+      // the opposite branch: sustained disagreement means the measurement is right.
       if (cosStep < -0.25) {
-        basis.x = mul(basis.x, -1);
-        basis.z = mul(basis.z, -1);
+        flipStreak = (continuity.flipStreak || 0) + 1;
+        if (flipStreak < 5) {
+          basis.x = mul(basis.x, -1);
+          basis.z = mul(basis.z, -1);
+        } else {
+          flipStreak = 0;
+        }
       }
     }
+    if (continuity) continuity.flipStreak = flipStreak;
   }
   if (continuity) {
     continuity.x = [...basis.x];
@@ -243,12 +297,18 @@ export function estimateMobileWrist(hand, forearm, {
     }
   }
 
+  // Seen from the palm, the knuckle row sits behind the hand and projects
+  // narrower than the wrist it belongs to, which left bare skin beside the strap.
+  wristSize *= 1 + 0.15 * smoothstep(0.30, 0.80, -basis.z[2]);
+
   const wristMm = anatomy?.wristMm || CANONICAL_WRIST_MM;
   const unitsPerMm = wristSize / wristMm;
 
   // Snug radial seating (-3.5% along dial normal) seats rigid casebacks flush
-  // on the dorsal wrist without shifting the side-profile strap loop off-center.
-  const radialSeat = mul([basis.z[0], basis.z[1], 0], -wristSize * 0.035);
+  // on the dorsal wrist. In side profiles the wrist landmark lies toward the
+  // palmar edge, so the loop is lifted dorsally there instead of hanging below.
+  const profile = smoothstep(0.55, 0.95, Math.hypot(basis.z[0], basis.z[1]));
+  const radialSeat = mul([basis.z[0], basis.z[1], 0], wristSize * (0.115 * profile - 0.035));
   const centeredWrist = add(wrist, radialSeat);
   const shift = wristSize * 0.41 * Math.hypot(basis.y[0], basis.y[1]);
 

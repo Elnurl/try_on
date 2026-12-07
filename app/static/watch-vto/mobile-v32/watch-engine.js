@@ -5,12 +5,13 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { createHandTracker } from "./hand-tracker.js?v=32.6";
 import { createArmTracker } from "../arm-tracker.js?v=24";
 import { coverTransform } from "../wrist-math.js?v=28";
-import { estimateMobileWrist, createMobileAnatomy, createForearmState } from "./wrist-pose.js?v=32.7";
+import { estimateMobileWrist, createMobileAnatomy, createForearmState, palmFlatWeight } from "./wrist-pose.js?v=32.8";
+import { createHandLock } from "./hand-lock.js?v=32.8";
 import { DEFAULT_PROFILE, inspectGlb, validateProfile } from "../model-profile.js?v=23";
 import { detectBraceletOpening, inferWatchAlignment } from "./bracelet-fit.js?v=23";
 import { createSkinOcclusion } from "./skin-occlusion.js?v=32.6";
 import { fitObservedForearm } from "../contour-fit.js?v=30";
-import { createPoseFilter } from "./pose-filter.js?v=32.5";
+import { createPoseFilter } from "./pose-filter.js?v=32.8";
 import { createGpuTimer } from "../gpu-timer.js?v=29";
 import { repairForearmMask } from "../forearm-mask.js?v=30";
 import { createSideFit } from "./side-fit.js?v=32.6";
@@ -99,7 +100,9 @@ export async function createWatchTryOn(canvas) {
   let renderFrames = 0, renderSubmitMs = 0;
   let frameProcessMs = 0;
   let lastTiming = null;
-  let cachedArm = null, selected = null, oppositeHandStreak = 0, hasPose = false, trackingErrors = 0;
+  let cachedArm = null, selected = null, hasPose = false, trackingErrors = 0;
+  let holdMotion = 0, lastPlaced = null;
+  const handLock = createHandLock();
   let options = { hand: "auto", useForearm: false, showAxes: false, requireContour: false };
   const invalidate = () => { renderDirty = true; };
   controls.addEventListener?.("change", invalidate);
@@ -309,6 +312,9 @@ export async function createWatchTryOn(canvas) {
     hands?.discardFrames?.();
     lastRawPose = null;
     selected = null;
+    handLock.reset();
+    lastPlaced = null;
+    holdMotion = 0;
     cachedArm = null;
     skinOcclusion.setMask(null);
     skinOcclusion.setWrist(null, null, null);
@@ -424,49 +430,43 @@ export async function createWatchTryOn(canvas) {
     let candidates = detections;
     if (options.hand !== "auto") candidates = candidates.filter((h) => h.handedness === options.hand);
     if (!candidates.length) return null;
+    const flatView = (hand) =>
+      palmFlatWeight(hand.landmarks, { crop: crop(), mirror, ...planeSize() }) >= 0.6;
     if (selected) {
       const same = candidates.filter((h) =>
         h.handedness === selected.handedness && h.score >= 0.18 && distance(h) < 0.28);
       if (same.length) {
-        oppositeHandStreak = 0;
         same.sort((a, b) => distance(a) - distance(b));
+        handLock.observe(same[0].handedness, same[0].score, flatView(same[0]));
         return same[0];
       }
-      // Edge-on wrist profiles can momentarily flip MediaPipe's handedness label
-      // on 1-3 frames, OR misclassify handedness on initial edge-on entry.
-      // Bridge brief flickers, but if the opened hand reports the opposite
-      // handedness with high confidence (>=0.80) for 4 consecutive frames at
-      // the same wrist location, self-correct instead of staying inverted.
+      // Edge-on wrist profiles flip MediaPipe's handedness label, sometimes for
+      // many frames at high confidence. Keep following the same wrist under the
+      // locked hand; only openly visible (flat) palms may vote to change it, so
+      // a mid-turn flicker can no longer mirror the watch (see hand-lock.js).
       if (options.hand === "auto" && now - lastSeen <= 380) {
         const nearby = candidates.filter((h) => h.score >= 0.24 && distance(h) < 0.14);
         if (nearby.length) {
           nearby.sort((a, b) => distance(a) - distance(b));
           const candidate = nearby[0];
-          if (candidate.score >= 0.80) {
-            oppositeHandStreak++;
-            if (oppositeHandStreak >= 4) {
-              const previous = anatomyByHand.get(selected.handedness);
-              previous?.forearmState?.reset();
-              if (previous) previous.continuity = {};
-              sideFit.reset();
-              selected = { handedness: candidate.handedness, x: candidate.landmarks[0].x, y: candidate.landmarks[0].y };
-              poseFilter.reset();
-              oppositeHandStreak = 0;
-              return candidate;
-            }
-          } else {
-            oppositeHandStreak = 0;
+          if (handLock.observe(candidate.handedness, candidate.score, flatView(candidate))) {
+            const previous = anatomyByHand.get(selected.handedness);
+            previous?.forearmState?.reset();
+            if (previous) previous.continuity = {};
+            sideFit.reset();
+            selected = { handedness: candidate.handedness, x: candidate.landmarks[0].x, y: candidate.landmarks[0].y };
+            poseFilter.reset();
+            return candidate;
           }
-          return { ...candidate, handedness: selected.handedness };
+          return { ...candidate, handedness: selected.handedness, detectedHandedness: candidate.handedness };
         }
       }
-      oppositeHandStreak = 0;
       if (now - lastSeen > 550) {
         const previous = anatomyByHand.get(selected.handedness);
         previous?.forearmState?.reset();
         sideFit.reset();
         selected = null;
-        oppositeHandStreak = 0;
+        handLock.reset();
         hasPose = false;
         poseFilter.reset();
         lastRawPose = null;
@@ -478,6 +478,8 @@ export async function createWatchTryOn(canvas) {
     const confident = candidates.filter((h) => h.score >= 0.65);
     if (!confident.length) return null;
     confident.sort((a, b) => b.score - a.score);
+    handLock.reset();
+    handLock.observe(confident[0].handedness, confident[0].score, flatView(confident[0]));
     return confident[0];
     function distance(hand) {
       return Math.hypot(hand.landmarks[0].x - selected.x, hand.landmarks[0].y - selected.y);
@@ -577,6 +579,7 @@ export async function createWatchTryOn(canvas) {
         const continuity = { ...track.continuity };
         pose = estimateMobileWrist(hand, forearm, {
           ...view, anatomy, continuity, forearmState: track.forearmState, now: timestamp,
+          detectedHandedness: hand.detectedHandedness || hand.handedness,
         });
         if (options.requireContour && pose && skin) {
           skin = repairForearmMask(skin, pose, view);
@@ -589,6 +592,13 @@ export async function createWatchTryOn(canvas) {
         if (pose && (!options.requireContour || pose.contour) && place(pose, timestamp)) {
           track.continuity = { ...continuity, x: [...pose.basis.x], z: [...pose.basis.z], normal: [...pose.basis.z], at: timestamp };
           if (pose.contour) track.forearm = { pose, timestamp };
+          // Wrist speed in wrist-widths per second, for the loss-hold decision.
+          const size = pose.unitsPerMm * pose.wristMm;
+          if (lastPlaced && timestamp > lastPlaced.at && timestamp - lastPlaced.at < 400) {
+            holdMotion = Math.hypot(pose.position[0] - lastPlaced.x, pose.position[1] - lastPlaced.y) /
+              Math.max(size, 1e-6) * 1000 / (timestamp - lastPlaced.at);
+          } else holdMotion = 0;
+          lastPlaced = { x: pose.position[0], y: pose.position[1], at: timestamp };
           lastRawPose = pose;
           selected = { handedness: hand.handedness, x: hand.landmarks[0].x, y: hand.landmarks[0].y };
           lastSeen = now;
@@ -607,7 +617,9 @@ export async function createWatchTryOn(canvas) {
     }
     if (!pose) {
       const age = now - lastSeen;
-      const hold = hasPose && !options.requireContour && age <= 220;
+      // Bridge a dropped detection only while the wrist was nearly still. A
+      // frozen watch behind a fast-moving hand reads as floating in the air.
+      const hold = hasPose && !options.requireContour && age <= 160 && holdMotion < 2.5;
       watch.visible = hold;
       if (!hold) skinOcclusion.setWrist(null, null, null);
       frameStatus = hold ? "holding" : sawHand && options.requireContour ? "aligning" : "no-hand";
@@ -762,6 +774,8 @@ export async function createWatchTryOn(canvas) {
     if (changedHand) {
       anatomyByHand.clear();
       selected = null;
+      handLock.reset();
+      lastPlaced = null;
       hasPose = false;
       poseFilter.reset();
       lastRawPose = null;

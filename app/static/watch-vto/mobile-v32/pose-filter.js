@@ -15,7 +15,9 @@ const VELOCITY_TAU = 0.12;
 // [stationaryTauSec, movingMinTauSec, innovationGain, innovationDeadband]
 const POSITION_SMOOTHING = [0.34, 0.012, 55, 0.028];
 const ROTATION_SMOOTHING = [0.36, 0.015, 28, 0.040];
-const SCALE_SMOOTHING = [0.42, 0.045, 26, 0.025];
+// Scale follows a 3-frame median: the former 5-frame window plus a low gain left
+// the watch ~20% too small for half a second whenever the wrist approached.
+const SCALE_SMOOTHING = [0.42, 0.040, 48, 0.025];
 
 const dot = (a, b) => a.reduce((sum, v, i) => sum + v * b[i], 0);
 const norm = (v) => Math.hypot(...v);
@@ -122,7 +124,7 @@ export function createPoseFilter() {
     pending = null;
     trustedMotion = null;
     velocity = { position: [0, 0, 0], rotation: [0, 0, 0], scale: 0 };
-    scaleHistory = [pose.logSize, pose.logSize, pose.logSize, pose.logSize, pose.logSize];
+    scaleHistory = [pose.logSize, pose.logSize, pose.logSize];
     return snapshot(true);
   }
 
@@ -179,7 +181,7 @@ export function createPoseFilter() {
         adaptiveAlpha(smoothingDt, rotInnovation, ROTATION_SMOOTHING));
 
       scaleHistory = confirmed
-        ? [pose.logSize, pose.logSize, pose.logSize, pose.logSize, pose.logSize]
+        ? [pose.logSize, pose.logSize, pose.logSize]
         : [...scaleHistory.slice(1), pose.logSize];
       const targetLogSize = median(scaleHistory);
       const scaleInnovation = Math.abs(targetLogSize - filtered.logSize);

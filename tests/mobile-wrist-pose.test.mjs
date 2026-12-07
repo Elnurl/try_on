@@ -49,7 +49,75 @@ test("mobile wrist pose keeps scale and forearm axis stable across 0 -> 70 -> 18
   assert.ok(palmPose);
   assert.ok(palmPose.basis.z[2] < -0.8, `palm basisZ=${palmPose.basis.z[2]}`);
   const palmSize = palmPose.wristMm * palmPose.unitsPerMm;
-  assert.ok(palmSize / flatSize > 0.85 && palmSize / flatSize < 1.15, `palm/flat=${palmSize / flatSize}`);
+  // The palmar view is deliberately ~15% wider: its knuckle row under-reads the wrist.
+  assert.ok(palmSize / flatSize > 0.98 && palmSize / flatSize < 1.28, `palm/flat=${palmSize / flatSize}`);
+});
+
+const upOf = (pose) => pose.basis.z[1] * pose.basis.y[0] - pose.basis.z[0] * pose.basis.y[1];
+
+test("an edge-on frame carrying the opposite handedness label keeps its own 3D frame", () => {
+  const edge = makeHand(84 * Math.PI / 180);
+  const own = estimateMobileWrist(edge, null, { ...view, continuity: {}, now: 1000 });
+  const locked = edge.handedness === "Right" ? "Left" : "Right";
+  const bridged = estimateMobileWrist({ ...edge, handedness: locked }, null, {
+    ...view, continuity: {}, now: 1000, detectedHandedness: edge.handedness,
+  });
+  assert.ok(own && bridged);
+  assert.ok(Math.abs(upOf(own)) > 0.8, `edge-on up=${upOf(own)}`);
+  assert.ok(upOf(own) * upOf(bridged) > 0.6, `own=${upOf(own)} bridged=${upOf(bridged)}`);
+  // The pre-v32.8 behaviour (locked label applied to the frame's depth) is upside down.
+  const forced = estimateMobileWrist({ ...edge, handedness: locked }, null, { ...view, continuity: {}, now: 1000 });
+  assert.ok(upOf(own) * upOf(forced) < -0.6, `forced=${upOf(forced)}`);
+});
+
+test("a palm whose 2D breadth collapsed is treated as edge-on even if world depth claims flat", () => {
+  const hand = makeHand(80 * Math.PI / 180);
+  const truth = estimateMobileWrist(hand, null, { ...view, continuity: {}, now: 1000 });
+  // World landmarks hallucinate a flat palm-facing hand with a slight wrong-way tilt.
+  const contradicted = { ...hand, worldLandmarks: makeHand(188 * Math.PI / 180).worldLandmarks };
+  const pose = estimateMobileWrist(contradicted, null, { ...view, continuity: {}, now: 1000 });
+  assert.ok(pose);
+  assert.ok(Math.abs(pose.basis.z[2]) < 0.6, `facing=${pose.basis.z[2]}`);
+  assert.ok(upOf(pose) * upOf(truth) > 0.5, `up=${upOf(pose)} truth=${upOf(truth)}`);
+
+  // With a recent pose the tilt side is kept instead of rocking frame to frame.
+  const continuity = {};
+  estimateMobileWrist(hand, null, { ...view, continuity, now: 1000 });
+  const side = Math.sign(continuity.z[2]);
+  for (let i = 1; i <= 6; i++) {
+    const noisy = { ...hand, worldLandmarks: makeHand((i % 2 ? 172 : 8) * Math.PI / 180).worldLandmarks };
+    const next = estimateMobileWrist(noisy, null, { ...view, continuity, now: 1000 + i * 50 });
+    assert.equal(Math.sign(next.basis.z[2]), side, `frame ${i} facing=${next.basis.z[2]}`);
+    assert.ok(upOf(next) * upOf(truth) > 0.5, `frame ${i} up=${upOf(next)}`);
+  }
+});
+
+test("continuity bridges a brief 180-degree glitch but yields to sustained measurement", () => {
+  const continuity = {};
+  const edge = makeHand(86 * Math.PI / 180);
+  const before = estimateMobileWrist(edge, null, { ...view, continuity, now: 1000 });
+  const inverted = makeHand((86 + 180) * Math.PI / 180);
+  inverted.landmarks = makeHand(86 * Math.PI / 180).landmarks.map((p) => ({ ...p, z: -p.z }));
+  let pose = null;
+  for (let i = 1; i <= 4; i++) {
+    pose = estimateMobileWrist(inverted, null, { ...view, continuity, now: 1000 + i * 50 });
+    assert.ok(upOf(pose) * upOf(before) > 0.6, `bridged frame ${i} up=${upOf(pose)}`);
+  }
+  pose = estimateMobileWrist(inverted, null, { ...view, continuity, now: 1250 });
+  assert.ok(upOf(pose) * upOf(before) < -0.6, `sustained frame up=${upOf(pose)}`);
+});
+
+test("side profile lifts the loop toward the dorsal edge; flat views keep the snug seat", () => {
+  const flat = estimateMobileWrist(makeHand(0), null, { ...view, continuity: {}, now: 1000 });
+  const side = estimateMobileWrist(makeHand(88 * Math.PI / 180), null, { ...view, continuity: {}, now: 1000 });
+  const seat = (pose) => {
+    const size = pose.unitsPerMm * pose.wristMm;
+    const lm0 = [(0.5 - 0.5) * view.planeW, (0.5 - 0.6) * view.planeH];
+    const dx = pose.wristPosition[0] - lm0[0], dy = pose.wristPosition[1] - lm0[1];
+    return (dx * pose.basis.z[0] + dy * pose.basis.z[1]) / size;
+  };
+  assert.ok(Math.abs(seat(flat)) < 0.01, `flat seat=${seat(flat)}`);
+  assert.ok(seat(side) > 0.05 && seat(side) < 0.1, `side seat=${seat(side)}`);
 });
 
 test("cold-entry side view without prior frames resists foreshortened worldLandmarks palm breadth", () => {
