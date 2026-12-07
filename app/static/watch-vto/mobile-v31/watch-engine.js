@@ -2,18 +2,19 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { createHandTracker } from "./hand-tracker.js?v=31.4";
+import { createHandTracker } from "./hand-tracker.js?v=31.5";
 import { createArmTracker } from "../arm-tracker.js?v=24";
 import { coverTransform, estimateWrist, createAnatomyCalibration } from "../wrist-math.js?v=28";
 import { DEFAULT_PROFILE, inspectGlb, validateProfile } from "../model-profile.js?v=23";
 import { detectBraceletOpening, inferWatchAlignment } from "./bracelet-fit.js?v=31";
-import { createSkinOcclusion } from "./skin-occlusion.js?v=31";
+import { createSkinOcclusion } from "./skin-occlusion.js?v=31.5";
 import { fitObservedForearm } from "../contour-fit.js?v=30";
 import { createPoseFilter } from "../pose-filter.js?v=24";
 import { createGpuTimer } from "../gpu-timer.js?v=29";
 import { repairForearmMask } from "../forearm-mask.js?v=30";
 import { rollStableScale } from "./roll-scale.js?v=31.2";
 import { seedScaleFromMask } from "./mask-scale.js?v=31.3";
+import { seatPastWrist } from "./seat-pose.js?v=31.5";
 
 function disposeObject(object) {
   const geometries = new Set(), materials = new Set(), textures = new Set();
@@ -82,7 +83,7 @@ export async function createWatchTryOn(canvas) {
   let modelTriangles = 0;
   let defaultProfile = validateProfile(DEFAULT_PROFILE);
   let modelSize = new THREE.Vector3(1, 1, 1);
-  let opening = null, openingKey = "";
+  let opening = null, openingKey = "", occlusionOpening = null;
   const anatomyByHand = new Map();
   let video = null, videoTexture = null, mirror = false, presented = null, presentationContext = null;
   let presentationBitmap = null, presentationIsBitmap = false;
@@ -188,6 +189,9 @@ export async function createWatchTryOn(canvas) {
       if (next.autoFit && opening) axes.position.fromArray(opening.center).sub(new THREE.Vector3(...next.pivot));
     }
     profile = next;
+    occlusionOpening = next.autoFit && opening ? {
+      ...opening, center: opening.center.map((v, i) => v - next.pivot[i]),
+    } : null;
     hasPose = false;
     poseFilter.reset();
     if (mode === "preview") framePreview();
@@ -246,6 +250,7 @@ export async function createWatchTryOn(canvas) {
     modelMount = new THREE.Group();
     opening = null;
     openingKey = "";
+    occlusionOpening = null;
     modelMount.add(gltf.scene);
     skinOcclusion.install(gltf.scene);
     watch.add(modelMount);
@@ -303,6 +308,8 @@ export async function createWatchTryOn(canvas) {
     selected = null;
     cachedArm = null;
     skinOcclusion.setMask(null);
+    skinOcclusion.setWrist(null);
+    skinOcclusion.setBand(null);
     mode = modelMount ? "preview" : "idle";
     if (pixelRatio !== previewPixelRatio) {
       pixelRatio = previewPixelRatio;
@@ -459,11 +466,16 @@ export async function createWatchTryOn(canvas) {
       openingOffset.multiply(watch.scale).applyQuaternion(rotation);
       watch.position.sub(openingOffset);
     }
+    // Hide the rear strap from the opening ellipse; clip strap pieces that
+    // leave the observed arm. Depth must follow the final watch transform.
+    skinOcclusion.setWrist(watch, fit ? occlusionOpening : null, camera.position);
+    skinOcclusion.setBand(watch, fit
+      ? opening.center[2] + 0.8 * opening.radiusZ - profile.pivot[2] : NaN);
     watch.visible = true;
     axes.visible = options.showAxes;
     skinOcclusion.setView(crop(), mirror, Math.max(1, Math.floor(width * pixelRatio)),
       Math.max(1, Math.floor(height * pixelRatio)),
-      600 - position.z, scale.wrist * 0.015);
+      600 - watch.position.z, scale.wrist * 0.015);
     renderDirty = true;
     return true;
   }
@@ -524,14 +536,22 @@ export async function createWatchTryOn(canvas) {
             skin = refined;
             pose = fitObservedForearm(pose, skin, view);
           }
+          pose = seatPastWrist(pose);
         }
-        if (pose && (!options.requireContour || pose.contour) && place(pose, timestamp)) {
-          track.continuity = { ...continuity, normal: [...pose.basis.z] };
-          if (pose.contour) track.forearm = { pose, timestamp };
-          lastRawPose = pose;
-          selected = { handedness: hand.handedness, x: hand.landmarks[0].x, y: hand.landmarks[0].y };
-          lastSeen = now;
-          frameStatus = pose.contour ? "hand-arm" : "hand";
+        if (pose && (!options.requireContour || pose.contour)) {
+          if (place(pose, timestamp)) {
+            track.continuity = { ...continuity, normal: [...pose.basis.z] };
+            if (pose.contour) track.forearm = { pose, timestamp };
+            lastRawPose = pose;
+            selected = { handedness: hand.handedness, x: hand.landmarks[0].x, y: hand.landmarks[0].y };
+            lastSeen = now;
+            frameStatus = pose.contour ? "hand-arm" : "hand";
+          } else if (hasPose && lastRawPose) {
+            // A rejected jump must not blank a still-tracked wrist.
+            frameStatus = lastRawPose.contour ? "hand-arm" : "hand";
+            pose = lastRawPose;
+            lastSeen = now;
+          } else pose = null;
         } else pose = null;
       }
       trackingErrors = 0;
@@ -567,7 +587,8 @@ export async function createWatchTryOn(canvas) {
     skinOcclusion.setMask(skin);
     if (pose) skinOcclusion.setSurface(pose,
       { crop: crop(), mirror, ...planeSize(), depthRatio: profile.wristDepthRatio,
-        centerDepth: 600 - pose.position[2] });
+        // Final placed watch, including bracelet opening offset.
+        centerDepth: 600 - watch.position.z });
     // A neighboring contour can recover the anchor while the current wrist
     // itself is still unobserved. That is not enough for worn-watch coverage.
     if (pose && options.requireContour && !skinOcclusion.getSurface().usable) {
@@ -590,7 +611,8 @@ export async function createWatchTryOn(canvas) {
         renderFps: Math.round(renderFrames * 1000 / (now - lastMetrics)),
         timing: lastTiming, renderSubmitMs, renderGpuMs: gpuTimer.poll(),
         frameProcessMs, delegates: hands.delegates,
-        occlusion: skinOcclusion.getSurface().usable ? "surface" :
+        occlusion: skinOcclusion.uniforms.watchWristEnabled.value ? "wrist" :
+          skinOcclusion.getSurface().usable ? "surface" :
           skinOcclusion.uniforms.watchSkinEnabled.value ? "silhouette" : "none",
         contour: watch.visible && !!lastRawPose?.contour, pixelRatio,
         model: { status: "original", active: false, originalTriangles: modelTriangles },

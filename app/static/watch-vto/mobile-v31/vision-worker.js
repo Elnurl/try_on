@@ -3,6 +3,7 @@
 // segmenter; the selfie skin class is only a fallback when that cannot load.
 let hand, armSegmenter, segmenter, copySkinMask, closeSegmentation, resultHands;
 let segmentArm, segmentAt, armPrompt, followPrompt, armHint = null;
+let cachedSkin = null, skinTick = 0;
 const ARM_BRIDGE_MS = 3000;
 let skinIndex = 2, warning = "", lastTimestamp = -1;
 let arm = null, armFailed = false, cachedArm = null, lastArmAt = -Infinity;
@@ -16,7 +17,7 @@ self.onmessage = async ({ data }) => {
         import("/static/vendor/mediapipe/vision_bundle.mjs"),
         import("../skin-mask.js?v=26"),
         import("../vision-pipeline.js?v=29"),
-        import("./arm-mask.js?v=31.4"),
+        import("./arm-mask.js?v=31.5"),
       ]);
       ({ copySkinMask, closeSegmentation } = skin);
       ({ resultHands } = pipeline);
@@ -71,6 +72,8 @@ self.onmessage = async ({ data }) => {
     lastHandAt = -Infinity;
     cachedArm = null;
     armHint = null;
+    cachedSkin = null;
+    skinTick = 0;
   }
   let timestamp = Math.max(data.timestamp, lastTimestamp + 1);
   lastTimestamp = timestamp;
@@ -103,8 +106,23 @@ self.onmessage = async ({ data }) => {
     if (armSegmenter && (hands.length || (armHint && timestamp - armHint.at <= ARM_BRIDGE_MS))) {
       try {
         if (hands.length) {
-          skin = segmentArm(armSegmenter, frame, hands[0].landmarks);
           const point = armPrompt(hands[0].landmarks);
+          const moved = !armHint?.point || !point ||
+            Math.hypot(point.x - armHint.point.x, point.y - armHint.point.y) > 0.02;
+          skinTick++;
+          // Reuse the last silhouette on alternate stable frames; the watch
+          // still tracks landmarks every frame, so motion stays live.
+          if (moved || skinTick % 2 === 1 || !cachedSkin) {
+            skin = segmentArm(armSegmenter, frame, hands[0].landmarks);
+            cachedSkin = skin ? {
+              data: new Uint8Array(skin.data), width: skin.width, height: skin.height, area: skin.area,
+            } : null;
+          } else {
+            skin = {
+              data: new Uint8Array(cachedSkin.data),
+              width: cachedSkin.width, height: cachedSkin.height, area: cachedSkin.area,
+            };
+          }
           armHint = skin && point ? { point, area: skin.area, at: timestamp } : null;
         } else {
           // Fingers out of view or a closed fist: keep segmenting the same
