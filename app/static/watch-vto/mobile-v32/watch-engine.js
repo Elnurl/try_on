@@ -11,7 +11,7 @@ import { DEFAULT_PROFILE, inspectGlb, validateProfile } from "../model-profile.j
 import { detectBraceletOpening, inferWatchAlignment } from "./bracelet-fit.js?v=23";
 import { createSkinOcclusion } from "./skin-occlusion.js?v=32.6";
 import { fitObservedForearm } from "../contour-fit.js?v=30";
-import { createPoseFilter } from "./pose-filter.js?v=32.8";
+import { createPoseFilter } from "./pose-filter.js?v=32.9";
 import { createGpuTimer } from "../gpu-timer.js?v=29";
 import { repairForearmMask } from "../forearm-mask.js?v=30";
 import { createSideFit } from "./side-fit.js?v=32.6";
@@ -505,7 +505,7 @@ export async function createWatchTryOn(canvas) {
       position: targetPos.toArray(),
       rotation: targetQuat.toArray(),
       size: wristSize,
-    }, now);
+    }, now, { synchronizedFrame: rearCamera });
     if (!filtered || !filtered.accepted) return false;
     position.fromArray(filtered.position);
     rotation.fromArray(filtered.rotation);
@@ -617,9 +617,9 @@ export async function createWatchTryOn(canvas) {
     }
     if (!pose) {
       const age = now - lastSeen;
-      // Bridge a dropped detection only while the wrist was nearly still. A
-      // frozen watch behind a fast-moving hand reads as floating in the air.
-      const hold = hasPose && !options.requireContour && age <= 160 && holdMotion < 2.5;
+      // The rear-camera picture advances even on a failed or rejected
+      // detection. Never composite an old wrist pose over that new picture.
+      const hold = !rearCamera && hasPose && !options.requireContour && age <= 160 && holdMotion < 2.5;
       watch.visible = hold;
       if (!hold) skinOcclusion.setWrist(null, null, null);
       frameStatus = hold ? "holding" : sawHand && options.requireContour ? "aligning" : "no-hand";

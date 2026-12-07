@@ -131,7 +131,7 @@ export function createPoseFilter() {
   reset();
   return {
     reset,
-    update(observation, timestampMs) {
+    update(observation, timestampMs, { synchronizedFrame = false } = {}) {
       const pose = readPose(observation);
       if (!pose || !Number.isFinite(timestampMs) || timestampMs < 0 ||
           (inputAt !== null && timestampMs <= inputAt)) return null;
@@ -187,6 +187,24 @@ export function createPoseFilter() {
       const scaleInnovation = Math.abs(targetLogSize - filtered.logSize);
       const scaleAlpha = adaptiveAlpha(smoothingDt, scaleInnovation, SCALE_SMOOTHING);
       filtered.logSize += (targetLogSize - filtered.logSize) * scaleAlpha;
+      if (synchronizedFrame) {
+        // The background is the very frame that produced this pose. Once a
+        // jump is confirmed, do not animate the watch from the old wrist.
+        // On regular frames keep smoothing, but bound visible screen-space lag.
+        const error = difference(filtered.position, pose.position);
+        const maxError = pose.size * 0.12;
+        const lag = norm(error);
+        if (confirmed) {
+          filtered.position = [...pose.position];
+          filtered.rotation = [...pose.rotation];
+          filtered.logSize = pose.logSize;
+        } else {
+          if (lag > maxError) filtered.position = mix(pose.position, filtered.position, maxError / lag);
+          const logLimit = Math.log(1.12);
+          filtered.logSize = Math.max(pose.logSize - logLimit,
+            Math.min(pose.logSize + logLimit, filtered.logSize));
+        }
+      }
       raw = pose;
       acceptedAt = timestampMs;
       return snapshot(true);
