@@ -2,15 +2,15 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { createHandTracker } from "./hand-tracker.js?v=32.3";
+import { createHandTracker } from "./hand-tracker.js?v=32.4";
 import { createArmTracker } from "../arm-tracker.js?v=24";
 import { coverTransform } from "../wrist-math.js?v=28";
-import { estimateMobileWrist, createMobileAnatomy, createForearmState } from "./wrist-pose.js?v=32.3";
+import { estimateMobileWrist, createMobileAnatomy, createForearmState } from "./wrist-pose.js?v=32.4";
 import { DEFAULT_PROFILE, inspectGlb, validateProfile } from "../model-profile.js?v=23";
 import { detectBraceletOpening, inferWatchAlignment } from "./bracelet-fit.js?v=23";
-import { createSkinOcclusion } from "./skin-occlusion.js?v=32.3";
+import { createSkinOcclusion } from "./skin-occlusion.js?v=32.4";
 import { fitObservedForearm } from "../contour-fit.js?v=30";
-import { createPoseFilter } from "../pose-filter.js?v=24";
+import { createPoseFilter } from "./pose-filter.js?v=32.4";
 import { createGpuTimer } from "../gpu-timer.js?v=29";
 import { repairForearmMask } from "../forearm-mask.js?v=30";
 
@@ -454,7 +454,11 @@ export async function createWatchTryOn(canvas) {
     const wristSize = unitScale * wristMm;
     const fit = profile.autoFit && opening;
     const targetScale = fit ? wristSize / (2 * opening.radiusX * 1.015) : unitScale * profile.modelWidthMm;
-    const depthFactor = fit ? profile.wristDepthRatio * opening.radiusX / opening.radiusZ : 1;
+    const effectiveDepth = profile.wristDepthRatio === DEFAULT_PROFILE.wristDepthRatio ? 0.55 : profile.wristDepthRatio;
+    const rawDepthFactor = fit ? effectiveDepth * opening.radiusX / opening.radiusZ : 1;
+    const depthFactor = fit && profile.wristDepthRatio === DEFAULT_PROFILE.wristDepthRatio
+      ? Math.min(0.88, rawDepthFactor)
+      : rawDepthFactor;
     const filtered = poseFilter.update({
       position: targetPos.toArray(),
       rotation: targetQuat.toArray(),

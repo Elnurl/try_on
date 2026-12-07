@@ -13,54 +13,57 @@ const length = (a) => Math.hypot(...a);
 const unit = (a) => length(a) > 1e-7 ? mul(a, 1 / length(a)) : null;
 const xyz = (p) => [p.x, -p.y, -p.z];
 const valid = (p) => p && [p.x, p.y, p.z].every(Number.isFinite);
-const PALM_SEGMENTS = [[0, 9], [5, 17], [0, 5], [0, 17]];
+const smoothstep = (e0, e1, x) => {
+  const t = clamp((x - e0) / (e1 - e0), 0, 1);
+  return t * t * (3 - 2 * t);
+};
 const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+const CANONICAL_WRIST_MM = 56;
 
-// Learn bone lengths only from broad, unambiguous views so foreshortened side
-// poses cannot lock in an artificially narrow palm-to-ray ratio.
+// Calibrate stable 2D palm-to-metacarpal aspect ratio from genuinely flat views
+// without relying on MediaPipe's fluctuating worldLandmarks metric scale.
 export function createMobileAnatomy() {
-  const samples = [];
+  const ratios = [];
   return {
     update(hand, { crop = { x: 1, y: 1 }, planeW = 1, planeH = 1 } = {}) {
       const lm = hand?.landmarks;
-      if (samples.length < 14 && [0, 5, 9, 17].every((i) => valid(hand.worldLandmarks?.[i]) && valid(lm?.[i]))) {
+      if (ratios.length < 16 && [0, 5, 9, 17].every((i) => valid(hand.worldLandmarks?.[i]) && valid(lm?.[i]))) {
         const sx = planeW / crop.x, sy = planeH / crop.y;
         const dist2 = (a, b) => Math.hypot((lm[a].x - lm[b].x) * sx, (lm[a].y - lm[b].y) * sy);
         const span = dist2(5, 17);
-        const ray = Math.max(dist2(0, 9), dist2(0, 5), 1e-6);
-        const flatness = span / ray;
+        const ray09 = dist2(0, 9);
+        const flatness = span / Math.max(ray09, dist2(0, 5), 1e-6);
         const ix = (lm[5].x - lm[0].x) * sx, iy = -(lm[5].y - lm[0].y) * sy;
         const px = (lm[17].x - lm[0].x) * sx, py = -(lm[17].y - lm[0].y) * sy;
         const areaQuality = Math.abs(ix * py - iy * px) / Math.max(Math.hypot(ix, iy) * Math.hypot(px, py), 1e-8);
-        if (flatness >= 0.52 && areaQuality >= 0.28) {
-          const lengths = PALM_SEGMENTS.map(([a, b]) =>
-            length(sub(xyz(hand.worldLandmarks[a]), xyz(hand.worldLandmarks[b]))) * 1000);
-          if (lengths.every((v) => v > 20 && v < 160)) samples.push(lengths);
+        if (flatness >= 0.60 && flatness <= 0.86 && areaQuality >= 0.34 && ray09 > 1e-5) {
+          ratios.push(span / ray09);
         }
       }
-      if (!samples.length) return null;
-      const lengths = PALM_SEGMENTS.map((_, i) => median(samples.map((s) => s[i])));
-      return { lengths, palmMm: lengths[1] };
+      if (!ratios.length) return null;
+      const aspectRatio = clamp(median(ratios), 0.64, 0.80);
+      return { aspectRatio, wristMm: CANONICAL_WRIST_MM };
     },
   };
 }
 
-// Stabilize forearm axis and wrist scale across 180-degree pronation/supination.
+// Preserve forearm shaft direction and 2D wrist-to-ray ratio smoothly across
+// 180-degree wrist pronation/supination without hard threshold jumps.
 export function createForearmState() {
   let flatRef = null;
   return {
     reset() { flatRef = null; },
     getReference() { return flatRef; },
-    observeFlat(axis, wrist, raySpan, wristSize, now) {
-      if (!axis || !(raySpan > 0) || !(wristSize > 0)) return;
-      const ratio = wristSize / raySpan;
+    observeFlat(axis, wrist, raySpan, wristSize, weight, now) {
+      if (!axis || !(raySpan > 0) || !(wristSize > 0) || !(weight > 0.05)) return;
+      const ratio = clamp(wristSize / raySpan, 0.48, 0.72);
       if (!flatRef || now - flatRef.at > 8000) {
         flatRef = { axis: [...axis], wrist: [...wrist], raySpan, wristSize, ratio, at: now };
         return;
       }
-      const alpha = 0.25;
+      const alpha = 0.22 * clamp(weight, 0, 1);
       const blended = unit(add(mul(flatRef.axis, 1 - alpha), mul(axis, alpha))) || axis;
-      const nextRatio = clamp(ratio, flatRef.ratio * 0.78, flatRef.ratio * 1.28);
+      const nextRatio = clamp(ratio, flatRef.ratio * 0.84, flatRef.ratio * 1.18);
       flatRef = {
         axis: blended,
         wrist: add(mul(flatRef.wrist, 1 - alpha), mul(wrist, alpha)),
@@ -88,47 +91,55 @@ export function estimateMobileWrist(hand, forearm, {
   const wrist = project(lm[0]);
   const index = project(lm[5]);
   const middle = project(lm[9]);
+  const ring = valid(lm[13]) ? project(lm[13]) : add(mul(middle, 0.5), mul(project(lm[17]), 0.5));
   const pinky = project(lm[17]);
 
   const ray05 = length(sub(index, wrist));
   const ray09 = length(sub(middle, wrist));
-  const ray017 = length(sub(pinky, wrist));
+  const ray013 = length(sub(ring, wrist));
   const span517 = length(sub(pinky, index));
-  const raySpan = Math.max(ray09, 0.25 * ray05 + 0.5 * ray09 + 0.25 * ray017);
+  const raySpan = Math.max(ray09, 0.55 * ray09 + 0.45 * ray013);
   if (!(raySpan > 1e-5)) return null;
 
   const imageIndex = sub(index, wrist), imagePinky = sub(pinky, wrist);
   const signedArea = cross(imageIndex, imagePinky)[2];
   const areaQuality = Math.abs(signedArea) / Math.max(length(imageIndex) * length(imagePinky), 1e-8);
   const flatness2D = span517 / Math.max(ray09, ray05, 1e-6);
-  const flatWeight = clamp((flatness2D - 0.54) / 0.16, 0, 1) * clamp((areaQuality - 0.22) / 0.18, 0, 1);
+  const flatWeight = smoothstep(0.48, 0.68, flatness2D) * smoothstep(0.18, 0.38, areaQuality);
 
   const imageDorsalZ = signedArea * (handedness === "Left" ? 1 : -1) * (mirror ? -1 : 1);
   let normalSign = continuity?.normalSign ?? 1;
-  if (!continuity || (areaQuality > 0.3 && Math.abs(basis.z[2]) > 0.08)) {
-    normalSign = imageDorsalZ * basis.z[2] < 0 && areaQuality > 0.25 ? -1 : 1;
+  if (!continuity || (areaQuality > 0.28 && Math.abs(basis.z[2]) > 0.08)) {
+    normalSign = imageDorsalZ * basis.z[2] < 0 && areaQuality > 0.24 ? -1 : 1;
   }
   if (normalSign < 0) {
     basis.x = mul(basis.x, -1);
     basis.z = mul(basis.z, -1);
   }
 
-  // In flat views, 0->9 tracks the forearm shaft directly. In side views,
-  // radial knuckles (5, 9) arch upward toward the back of the hand while the
-  // ulnar side (9-17 midpoint / pinky) and recent flat axis follow the forearm.
-  const ulnarTarget = add(mul(middle, 0.42), mul(pinky, 0.58));
-  const blendedTarget = add(mul(ulnarTarget, 1 - flatWeight), mul(middle, flatWeight));
-  let along = unit(sub(blendedTarget, wrist));
+  // Anatomical carpal-forearm shaft alignment:
+  // - Dorsal view: lm[0] sits slightly ulnarly; forearm shaft aligns between lm[9] and lm[5].
+  // - Palmar view: thumb/index splay radially from the carpal tunnel; forearm shaft aligns between lm[9] and lm[13].
+  // - Side view: central-ulnar blend avoids dorsal knuckle arch of lm[5]/lm[9].
+  const dorsalFacing = clamp(basis.z[2] / 0.45, -1, 1);
+  const dorsalTarget = add(mul(middle, 0.56), mul(index, 0.44));
+  const palmarTarget = add(mul(middle, 0.22), mul(ring, 0.78));
+  const sideTarget = add(mul(middle, 0.45), mul(ring, 0.55));
+  const carpalTarget = dorsalFacing >= 0
+    ? add(mul(sideTarget, 1 - dorsalFacing), mul(dorsalTarget, dorsalFacing))
+    : add(mul(sideTarget, 1 + dorsalFacing), mul(palmarTarget, -dorsalFacing));
+
+  let along = unit(sub(carpalTarget, wrist));
   if (forearm) {
     const arm = unit(sub(wrist, project(forearm.elbow)));
     if (arm) along = arm;
   } else if (forearmState) {
     const ref = forearmState.getReference();
-    if (ref && now - ref.at <= 8000 && along && dot(along, ref.axis) > 0.4) {
+    if (ref && now - ref.at <= 8000 && along && dot(along, ref.axis) > 0.45) {
       const perp = [-ref.axis[1], ref.axis[0], 0];
       const lateralShift = Math.abs(dot(sub(wrist, ref.wrist), perp)) / Math.max(ref.raySpan, 1e-4);
-      const swingUnlock = clamp((lateralShift - 0.22) / 0.45, 0, 1);
-      const holdWeight = (1 - flatWeight) * (1 - swingUnlock) * 0.88;
+      const swingUnlock = smoothstep(0.20, 0.65, lateralShift);
+      const holdWeight = (1 - flatWeight * 0.85) * (1 - swingUnlock) * 0.86;
       along = unit(add(mul(along, 1 - holdWeight), mul(ref.axis, holdWeight))) || along;
     }
   }
@@ -149,13 +160,26 @@ export function estimateMobileWrist(hand, forearm, {
     const sine = basis.x[2] - dot(basis.z, across);
     const magnitude = Math.hypot(cosine, sine);
     if (magnitude < 1e-7) return null;
-    const x = add(mul(across, cosine / magnitude), [0, 0, sine / magnitude]);
+    let cosRoll = cosine / magnitude;
+    let sinRoll = sine / magnitude;
+
+    // Physical 2D projection bound: when 2D palm breadth is fully un-foreshortened,
+    // prevent monocular worldLandmarks Z noise from hallucinating a 35-45 deg roll.
+    const refAspect = anatomy?.aspectRatio || 0.70;
+    const cos2D = clamp((flatness2D - 0.18) / Math.max(refAspect - 0.18, 0.35), 0, 1);
+    const maxAbsSin = clamp(Math.sqrt(Math.max(0, 1 - cos2D * cos2D)) + 0.24, 0.24, 1);
+    if (Math.abs(sinRoll) > maxAbsSin && Math.abs(cosRoll) > 0.22) {
+      sinRoll = Math.sign(sinRoll) * maxAbsSin;
+      cosRoll = Math.sign(cosRoll) * Math.sqrt(Math.max(0, 1 - sinRoll * sinRoll));
+    }
+
+    const x = add(mul(across, cosRoll), [0, 0, sinRoll]);
     const z = unit(cross(x, along));
     if (!z) return null;
     basis.x = x;
     basis.y = [...along];
     basis.z = z;
-    if (areaQuality > 0.25 && Math.abs(basis.z[2]) > 0.08 && imageDorsalZ * basis.z[2] < 0) {
+    if (areaQuality > 0.24 && Math.abs(basis.z[2]) > 0.08 && imageDorsalZ * basis.z[2] < 0) {
       basis.x = mul(basis.x, -1);
       basis.z = mul(basis.z, -1);
       normalSign *= -1;
@@ -171,61 +195,41 @@ export function estimateMobileWrist(hand, forearm, {
     continuity.normal = [...basis.z];
   }
 
-  // Central metacarpal 0->9 stays extended during forearm pronation/supination,
-  // whereas transverse knuckle breadth 5->17 and outer rays foreshorten faster
-  // than worldLandmarks Z predicts.
-  const candidates = PALM_SEGMENTS.map(([a, b], i) => {
-    const wa = xyz(hand.worldLandmarks[a]);
-    const wb = xyz(hand.worldLandmarks[b]);
-    const distance = length(sub(wa, wb));
-    const projectedFraction = Math.hypot(wa[0] - wb[0], wa[1] - wb[1]) / distance;
-    const imageDistance = length(sub(project(lm[a]), project(lm[b])));
-    const referenceMm = anatomy?.lengths[i] || distance * 1000;
-    return { scale: imageDistance / (referenceMm * projectedFraction), weight: projectedFraction ** 2, segment: i };
-  }).filter((v) => Number.isFinite(v.scale) && v.scale > 0 && v.weight > 0.45 ** 2);
-  if (!candidates.length) return null;
-  const sorted = [...candidates].sort((a, b) => a.scale - b.scale);
-  const totalWeight = sorted.reduce((s, c) => s + c.weight, 0);
-  let cumulative = 0;
-  const medianScale = sorted.find((candidate) => {
-    cumulative += candidate.weight;
-    return cumulative >= totalWeight / 2;
-  }).scale;
-  const central = candidates.find((c) => c.segment === 0);
-  const axialScale = central ? Math.max(medianScale, central.scale * 0.96) : medianScale;
-  const breadth = candidates.find((candidate) => candidate.segment === 1);
-  const breadthWeight = breadth
-    ? clamp((Math.sqrt(breadth.weight) - 0.45) / 0.3, 0, 1) * flatWeight
-    : 0;
-  let unitsPerMm = axialScale * (1 - breadthWeight) + (breadth?.scale || axialScale) * breadthWeight;
+  // Metric-drift-free 2D anatomical wrist sizing:
+  // MediaPipe worldLandmarks shrinks its metric hand size by ~30-40% between
+  // palm-up and dorsal views of the exact same hand, inflating dorsal watches.
+  // Computing wrist breadth directly in 2D image coordinates keeps dorsal, side,
+  // and palmar views consistent and jitter-free.
+  const wa0 = xyz(hand.worldLandmarks[0]), wb9 = xyz(hand.worldLandmarks[9]);
+  const worldDist09 = Math.max(length(sub(wa0, wb9)), 1e-6);
+  const proj09 = clamp(Math.hypot(wa0[0] - wb9[0], wa0[1] - wb9[1]) / worldDist09, 0.85, 1);
 
-  // Landmarks 5 and 17 are joint centers inside the knuckles, not outer palm
-  // skin edges; ~0.86x their center-to-center span matches outer wrist breadth.
-  const rawRay09Mm = anatomy?.lengths[0] || length(sub(xyz(hand.worldLandmarks[0]), xyz(hand.worldLandmarks[9]))) * 1000;
-  const rawPalmMm = anatomy?.palmMm || length(sub(xyz(hand.worldLandmarks[5]), xyz(hand.worldLandmarks[17]))) * 1000;
-  const palmMm = anatomy ? rawPalmMm : clamp(rawPalmMm, rawRay09Mm * 0.66, rawRay09Mm * 0.80);
-  const wristMm = clamp(palmMm * 0.86, 42, 85);
+  const aspect = anatomy?.aspectRatio || 0.70;
+  const flatWristSize = span517 * 0.82;
+  const axialWristSize = (raySpan / proj09) * (aspect * 0.82);
+  let wristSize = axialWristSize * (1 - flatWeight * 0.8) + flatWristSize * (flatWeight * 0.8);
 
   if (forearmState) {
-    if (flatWeight >= 0.52 && Math.abs(basis.z[2]) >= 0.68) {
-      forearmState.observeFlat(along, wrist, raySpan, unitsPerMm * wristMm, now);
-    } else {
-      const ref = forearmState.getReference();
-      if (ref && now - ref.at <= 8000) {
-        const distanceScale = clamp(raySpan / Math.max(ref.raySpan, 1e-4), 0.65, 1.65);
-        const expectedSize = ref.wristSize * distanceScale;
-        const sideBlend = (1 - flatWeight) * 0.85;
-        const blendedSize = (unitsPerMm * wristMm) * (1 - sideBlend) + expectedSize * sideBlend;
-        unitsPerMm = blendedSize / wristMm;
-      }
+    const observeQuality = flatWeight * smoothstep(0.55, 0.82, Math.abs(basis.z[2]));
+    if (observeQuality > 0.15) {
+      forearmState.observeFlat(along, wrist, raySpan, wristSize, observeQuality, now);
+    }
+    const ref = forearmState.getReference();
+    if (ref && now - ref.at <= 8000) {
+      const expectedSize = ref.ratio * raySpan;
+      const sideBlend = (1 - observeQuality) * 0.82;
+      wristSize = wristSize * (1 - sideBlend) + expectedSize * sideBlend;
     }
   }
 
-  const wristSize = wristMm * unitsPerMm;
+  const wristMm = anatomy?.wristMm || CANONICAL_WRIST_MM;
+  const unitsPerMm = wristSize / wristMm;
+
+  // Snug radial seating (-3.8% along dial normal) seats flat rigid casebacks
+  // onto the curved wrist instead of floating above the skin in side/oblique views.
+  const radialSeat = mul([basis.z[0], basis.z[1], 0], -wristSize * 0.038);
+  const centeredWrist = add(wrist, radialSeat);
   const shift = wristSize * 0.42 * Math.hypot(basis.y[0], basis.y[1]);
-  const sideFactor = 1 - clamp(Math.abs(basis.z[2]) / 0.75, 0, 1);
-  const dorsalCentering = mul([basis.z[0], basis.z[1], 0], wristSize * 0.08 * sideFactor);
-  const centeredWrist = add(wrist, dorsalCentering);
 
   return {
     position: sub(centeredWrist, mul(along, shift)),
