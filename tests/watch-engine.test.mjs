@@ -167,6 +167,29 @@ test("v32 hides the far case only for clear rear-camera clasp views and clears t
   }
 });
 
+test("v32.2 mitigates synthetic edge-on size collapse only on the rear camera", async () => {
+  const measured = [];
+  for (const facingMode of ["environment", "user"]) {
+    const s = await setup({ mobile: true, createEngine: createMobileV32 });
+    try {
+      await s.engine.setModel(makeBraceletGlb());
+      await s.engine.startCamera({ facingMode });
+      for (let i = 0; i < 10; i++) s.tick(2000 + i * 100);
+      const start = s.watch().scale.y;
+      const turned = makeHand(70 * Math.PI / 180);
+      for (const i of [5, 17]) {
+        turned.landmarks[i].y = .6 + (turned.landmarks[i].y - .6) * .52;
+      }
+      s.detections = [turned];
+      for (let i = 0; i < 20; i++) s.tick(3000 + i * 100);
+      assert.equal(s.watch().visible, true);
+      measured.push(s.watch().scale.y / start);
+    } finally { s.engine.dispose(); }
+  }
+  assert.ok(measured[0] > .7 && measured[0] < 1, `rear: ${measured[0]}`);
+  assert.ok(measured[1] < .65, `front remains on the original sizing path: ${measured[1]}`);
+});
+
 test("legacy and prepared GLBs load through the real loader with normalized transforms", async () => {
   const s = await setup();
   try {

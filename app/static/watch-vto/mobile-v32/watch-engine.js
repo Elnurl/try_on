@@ -12,6 +12,7 @@ import { fitObservedForearm } from "../contour-fit.js?v=30";
 import { createPoseFilter } from "../pose-filter.js?v=24";
 import { createGpuTimer } from "../gpu-timer.js?v=29";
 import { repairForearmMask } from "../forearm-mask.js?v=30";
+import { createSideSize, palmProjection } from "./side-size.js?v=32.2";
 
 function disposeObject(object) {
   const geometries = new Set(), materials = new Set(), textures = new Set();
@@ -188,6 +189,7 @@ export async function createWatchTryOn(canvas) {
       if (next.autoFit && opening) axes.position.fromArray(opening.center).sub(new THREE.Vector3(...next.pivot));
     }
     profile = next;
+    for (const track of anatomyByHand.values()) track.sideSize = null;
     hasPose = false;
     poseFilter.reset();
     if (mode === "preview") framePreview();
@@ -423,6 +425,8 @@ export async function createWatchTryOn(canvas) {
       // the other hand has been visible for a sustained period.
       const same = candidates.filter((h) => h.handedness === selected.handedness);
       if (!same.length && now - lastSeen > 600) {
+        const previous = anatomyByHand.get(selected.handedness);
+        if (previous) previous.sideSize = null;
         selected = null;
         hasPose = false;
         poseFilter.reset();
@@ -439,7 +443,7 @@ export async function createWatchTryOn(canvas) {
       return Math.hypot(hand.landmarks[0].x - selected.x, hand.landmarks[0].y - selected.y);
     }
   }
-  function place(pose, now) {
+  function place(pose, now, sideSize, palm) {
     vx.fromArray(pose.basis.x); vy.fromArray(pose.basis.y); vz.fromArray(pose.basis.z);
     matrix.makeBasis(vx, vy, vz);
     targetQuat.setFromRotationMatrix(matrix).normalize();
@@ -453,9 +457,11 @@ export async function createWatchTryOn(canvas) {
     // wrist ellipse; a uniformly scaled circular strap otherwise hangs below it.
     const depthFactor = fit ? profile.wristDepthRatio * opening.radiusX / opening.radiusZ : 1;
     const filtered = poseFilter.update({
-      position: targetPos.toArray(), rotation: targetQuat.toArray(), size: wristSize,
+      position: targetPos.toArray(), rotation: targetQuat.toArray(),
+      size: sideSize ? sideSize.size(wristSize, palm, now) : wristSize,
     }, now);
     if (!filtered || !filtered.accepted) return false;
+    sideSize?.observe(wristSize, palm, now);
     position.fromArray(filtered.position);
     rotation.fromArray(filtered.rotation);
     scale.model = targetScale * filtered.size / wristSize;
@@ -535,7 +541,9 @@ export async function createWatchTryOn(canvas) {
             pose = fitObservedForearm(pose, skin, view);
           }
         }
-        if (pose && (!options.requireContour || pose.contour) && place(pose, timestamp)) {
+        const sideSize = rearCamera && profile.autoFit && opening ? (track.sideSize ??= createSideSize()) : null;
+        const palm = sideSize && pose ? palmProjection(hand.landmarks, pose.basis, view) : null;
+        if (pose && (!options.requireContour || pose.contour) && place(pose, timestamp, sideSize, palm)) {
           track.continuity = { ...continuity, normal: [...pose.basis.z] };
           if (pose.contour) track.forearm = { pose, timestamp };
           lastRawPose = pose;

@@ -3,14 +3,14 @@ export function watchEntry(device = globalThis.navigator) {
   const ua = device?.userAgent || "";
   const mobile = device?.userAgentData?.mobile === true || /Android|iPhone|iPad|iPod/i.test(ua) ||
     ((device?.platform === "MacIntel" || /Macintosh/i.test(ua)) && device?.maxTouchPoints > 1);
-  return mobile ? "./mobile-v32/main.js?v=32.1" : "./main.js?v=36";
+  return mobile ? "./mobile-v32/main.js?v=32.2" : "./main.js?v=36";
 }
 
 if (typeof document !== "undefined") {
   const entry = watchEntry();
   if (entry.startsWith("./mobile-v32/")) {
     const performanceLabel = document.getElementById("performance");
-    if (performanceLabel) performanceLabel.textContent = "v32.1 · Kamera açıldıqdan sonra ölçülür.";
+    if (performanceLabel) performanceLabel.textContent = "v32.2 · Kamera açıldıqdan sonra ölçülür.";
   }
   await import(entry);
 }
