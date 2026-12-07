@@ -44,6 +44,9 @@ export function isMobileTryOnDevice(device = globalThis.navigator) {
 
 export async function createWatchTryOn(canvas) {
   const mobileWristFit = isMobileTryOnDevice();
+  const rearWidthFit = mobileWristFit
+    ? (await import("./rear-wrist-fit.js?v=36")).createRearWristFit() : null;
+  let rearWidthRatio = null;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
   const gpuTimer = createGpuTimer(renderer.getContext?.());
   const previewPixelRatio = Math.min(devicePixelRatio || 1, 2);
@@ -167,6 +170,7 @@ export async function createWatchTryOn(canvas) {
     axes.visible = options.showAxes;
   }
   function configure(value) {
+    rearWidthFit?.reset();
     renderDirty = true;
     const next = validateProfile(value);
     if (modelMount) {
@@ -305,6 +309,7 @@ export async function createWatchTryOn(canvas) {
     bgMaterial.needsUpdate = true;
   }
   function stopCamera() {
+    rearWidthFit?.reset();
     cameraGeneration++;
     renderDirty = true;
     releaseVideo();
@@ -450,7 +455,14 @@ export async function createWatchTryOn(canvas) {
       return Math.hypot(hand.landmarks[0].x - selected.x, hand.landmarks[0].y - selected.y);
     }
   }
-  function place(pose, now) {
+  function place(pose, now, hand, source) {
+    rearWidthRatio = null;
+    if (rearWidthFit && !mirror && profile.autoFit && opening && hand && source) {
+      const base = pose;
+      pose = rearWidthFit.fit(pose, source, {crop: crop(), ...planeSize(),
+        depthRatio: profile.wristDepthRatio}, hand, now);
+      if (pose !== base) rearWidthRatio = pose.unitsPerMm / base.unitsPerMm;
+    }
     vx.fromArray(pose.basis.x); vy.fromArray(pose.basis.y); vz.fromArray(pose.basis.z);
     matrix.makeBasis(vx, vy, vz);
     targetQuat.setFromRotationMatrix(matrix).normalize();
@@ -545,7 +557,9 @@ export async function createWatchTryOn(canvas) {
             pose = fitObservedForearm(pose, skin, view);
           }
         }
-        if (pose && (!options.requireContour || pose.contour) && place(pose, timestamp)) {
+        const fitSource = rearWidthFit && !mirror
+          ? (packet?.frame ? (presentationIsBitmap ? packet.frame : presented) : video) : null;
+        if (pose && (!options.requireContour || pose.contour) && place(pose, timestamp, hand.handedness, fitSource)) {
           track.continuity = { ...continuity, normal: [...pose.basis.z] };
           if (pose.contour) track.forearm = { pose, timestamp };
           lastRawPose = pose;
@@ -571,7 +585,8 @@ export async function createWatchTryOn(canvas) {
       if (age <= 320 && hasPose && lastRawPose && skin) {
         const bridged = fitObservedForearm({ ...lastRawPose, contour: null }, skin,
           { crop: crop(), mirror, ...planeSize(), depthRatio: profile.wristDepthRatio });
-        if (bridged.contour && place(bridged, packet.timestamp)) {
+        if (bridged.contour && place(bridged, packet.timestamp, selected?.handedness,
+          rearWidthFit && !mirror && packet.frame ? (presentationIsBitmap ? packet.frame : presented) : null)) {
           lastRawPose = bridged;
           pose = bridged;
         }
@@ -612,6 +627,7 @@ export async function createWatchTryOn(canvas) {
           skinOcclusion.uniforms.watchWristEnabled?.value ? "estimated" :
           skinOcclusion.uniforms.watchSkinEnabled.value ? "silhouette" : "none",
         contour: watch.visible && !!lastRawPose?.contour, pixelRatio,
+        ...(rearWidthFit && !mirror ? { rearWidthRatio: watch.visible ? rearWidthRatio : null } : {}),
         model: { status: "original", active: false, originalTriangles: modelTriangles },
       });
       lastMetrics = now;

@@ -1,4 +1,4 @@
-import { createWatchTryOn } from "./watch-engine.js?v=35";
+import { createWatchTryOn } from "./watch-engine.js?v=36";
 import { DEFAULT_PROFILE, inspectGlb, prepareGlb, validateProfile, resolveModelProfile } from "./model-profile.js?v=23";
 
 const $ = (id) => document.getElementById(id);
@@ -41,7 +41,7 @@ function onStatus(detail) {
   const live = detail.mode === "live";
   $("modeLabel").textContent = live ? "Canlı kamera" : "3D baxış · sürüşdürərək çevir";
   $("metrics").hidden = !live;
-  if (!live) $("performance").textContent = "v35 · Canlı kamera açıldıqda yenidən ölçüləcək.";
+  if (!live) $("performance").textContent = "v36 · Canlı kamera açıldıqda yenidən ölçüləcək.";
   $("hint").hidden = live && ["hand", "hand-arm"].includes(detail.status);
   $("hint").textContent = live
     ? "Əlini açıq saxla; bilək görünsün. Qolunu yavaşca çevir."
@@ -129,13 +129,16 @@ canvas.addEventListener("watch-metrics", (event) => {
   const modelStatus = { original: "orijinal keyfiyyət", ready: "hazır", preparing: "hazırlanır", unchanged: "orijinal",
     unavailable: "optimallaşdırma açıla bilmədi", disposed: "bağlıdır" }[model?.status] || "—";
   $("performance").textContent = [
-    "v35", `əl ${delegates?.hand || "—"}: ${ms(timing?.handMs)}`,
+    "v36", `əl ${delegates?.hand || "—"}: ${ms(timing?.handMs)}`,
     `maska ${delegates?.skin || "—"}: ${ms(timing?.skinMs)}`,
     `kadr hazırlığı: ${ms(timing?.captureMs)}`, `ümumi ötürmə: ${ms(timing?.roundTripMs)}`,
     `oturuş/örtülmə: ${ms(frameProcessMs)}`, `çəkim əmrləri: ${ms(renderSubmitMs)}`,
     `GPU çəkimi: ${ms(renderGpuMs)}`,
     `çəkim: ${renderFps} FPS`, `oturuş: ${contour ? "qol konturu" : "əl nişanələri"}`,
     `örtülmə: ${surface}`, `piksel nisbəti: ${pixelRatio}`,
+    ...("rearWidthRatio" in event.detail ? [Number.isFinite(event.detail.rearWidthRatio)
+      ? `bilək eni: kənardan ölçü (${event.detail.rearWidthRatio.toFixed(2)}×)`
+      : "bilək eni: əsas ölçü"] : []),
     ...(model ? [`canlı model: ${modelStatus}`,
       ...(Number.isFinite(model.originalTriangles) ?
         [`üçbucaqlar: ${model.active ? model.liveTriangles : model.originalTriangles}/${model.originalTriangles}`] : [])] : []),

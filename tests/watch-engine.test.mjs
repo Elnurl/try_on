@@ -632,6 +632,23 @@ test("without a real mask the model is not clipped by invented arm geometry", as
   } finally { s.engine.dispose(); }
 });
 
+test("rear wrist width readback runs only on a phone rear camera, never on a desktop or selfie camera", async () => {
+  for (const mobile of [false,true]) for (const facingMode of ["user","environment"]) {
+    const s=await setup({mobile});
+    let reads=0;
+    const original=document.createElement;
+    document.createElement=(type)=>type==="canvas"?{getContext:()=>({
+      setTransform(){},drawImage(){},getImageData(){reads++;return {data:new Uint8Array(96*5*4)};}
+    })}:original(type);
+    try {
+      await s.engine.setModel(makeBraceletGlb());
+      await s.engine.startCamera({facingMode});
+      s.tick(2000);
+      assert.equal(reads,mobile&&facingMode==="environment"?1:0);
+    } finally {s.engine.dispose();}
+  }
+});
+
 test("estimated wrist occlusion follows the displayed opening without changing its pose", async () => {
   for (const facingMode of ["environment", "user"]) {
     const s = await setup({ mobile: true });
