@@ -1,4 +1,4 @@
-import { createWatchTryOn } from "./watch-engine.js?v=29";
+import { createWatchTryOn } from "./watch-engine.js?v=30";
 import { DEFAULT_PROFILE, inspectGlb, prepareGlb, validateProfile, resolveModelProfile } from "./model-profile.js?v=23";
 
 const $ = (id) => document.getElementById(id);
@@ -12,6 +12,7 @@ const labels = {
   camera: "Kamera açılır…",
   tracking: "Biləyini kameraya tut",
   hand: "Bilək izlənir",
+  aligning: "Biləyin konturu uyğunlaşdırılır…",
   "hand-arm": "Bilək və qol izlənir",
   holding: "Bilək yenidən axtarılır…",
   "no-hand": "Əl və bilək tam görünsün",
@@ -40,10 +41,10 @@ function onStatus(detail) {
   const live = detail.mode === "live";
   $("modeLabel").textContent = live ? "Canlı kamera" : "3D baxış · sürüşdürərək çevir";
   $("metrics").hidden = !live;
-  if (!live) $("performance").textContent = "v29 · Canlı kamera açıldıqda yenidən ölçüləcək.";
+  if (!live) $("performance").textContent = "v30 · Canlı kamera açıldıqda yenidən ölçüləcək.";
   $("hint").hidden = live && ["hand", "hand-arm"].includes(detail.status);
   $("hint").textContent = live
-    ? "Bilək və barmaq oynaqları görünsün. Qolunu yavaşca çevir."
+    ? "Əlini açıq saxla; bilək görünsün. Qolunu yavaşca çevir."
     : "Sürüşdür: fırlat · iki barmaq və ya təkər: yaxınlaşdır";
   if (detail.status === "error") showError(detail.message);
   setEnabled();
@@ -127,7 +128,7 @@ canvas.addEventListener("watch-metrics", (event) => {
   const modelStatus = { original: "orijinal keyfiyyət", ready: "hazır", preparing: "hazırlanır", unchanged: "orijinal",
     unavailable: "optimallaşdırma açıla bilmədi", disposed: "bağlıdır" }[model?.status] || "—";
   $("performance").textContent = [
-    "v29", `əl ${delegates?.hand || "—"}: ${ms(timing?.handMs)}`,
+    "v30", `əl ${delegates?.hand || "—"}: ${ms(timing?.handMs)}`,
     `maska ${delegates?.skin || "—"}: ${ms(timing?.skinMs)}`,
     `kadr hazırlığı: ${ms(timing?.captureMs)}`, `ümumi ötürmə: ${ms(timing?.roundTripMs)}`,
     `oturuş/örtülmə: ${ms(frameProcessMs)}`, `çəkim əmrləri: ${ms(renderSubmitMs)}`,
@@ -142,6 +143,7 @@ canvas.addEventListener("watch-metrics", (event) => {
 });
 try {
   engine = await createWatchTryOn(canvas);
+  engine.setOptions({ requireContour: true });
   onStatus(engine.getStatus());
 } catch (error) {
   $("status").textContent = "3D mühərrik açıla bilmədi";

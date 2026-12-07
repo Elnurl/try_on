@@ -34,6 +34,7 @@ export function fitObservedForearm(pose, skin, { crop, mirror, planeW, planeH, d
   const sample = (origin, direction) => measureForearm(data, width, height, {
     center: origin, along: direction, expectedWidth,
   });
+  let method = "primary";
   let measured = sample(center, along);
   if (!measured && previousPose?.contour && pose.wristPosition) {
     // A folded hand is not the forearm axis. Retry a recently *observed*
@@ -48,14 +49,17 @@ export function fitObservedForearm(pose, skin, { crop, mirror, planeW, planeH, d
       const shift = pose.unitsPerMm * pose.wristMm * .42 / pixelSize *
         Math.hypot(previousPose.basis.y[0], previousPose.basis.y[1]);
       measured = sample(wrist.map((v, i) => v - direction[i] * shift), direction);
+      if (measured) method = "previous";
     }
   }
   if (!measured) {
     // The wrist/hand junction may obscure one cross-section. Measure intact
     // forearm just toward the elbow; never fill skin or relax blob checks.
     const direction = along.map((v) => v / alongLength);
-    const adjacent = sample(center.map((v, i) => v - direction[i] * expectedWidth * .6), along);
-    if (adjacent?.confidence >= .75) measured = adjacent;
+    for (const distance of [.6, .9, 1.2]) {
+      const adjacent = sample(center.map((v, i) => v - direction[i] * expectedWidth * distance), along);
+      if (adjacent?.confidence >= .75) { measured = adjacent; method = "adjacent"; break; }
+    }
   }
   if (!measured || measured.confidence < 0.6) return pose;
   const screenAlong = [
@@ -83,9 +87,16 @@ export function fitObservedForearm(pose, skin, { crop, mirror, planeW, planeH, d
     (center[1] - measured.center[1]) * measured.along[1];
   if (pose.wristPosition) {
     const wrist = toMask(pose.wristPosition);
-    const shift = measured.width / contourFraction * .42 * Math.hypot(basis.y[0], basis.y[1]);
-    longitudinal = (wrist[0] - measured.center[0]) * measured.along[0] +
-      (wrist[1] - measured.center[1]) * measured.along[1] - shift;
+    const distance = (wrist[0] - measured.center[0]) * measured.along[0] +
+      (wrist[1] - measured.center[1]) * measured.along[1];
+    const anchorFactor = .42 * Math.hypot(basis.y[0], basis.y[1]) / contourFraction;
+    // Width changes along a tapered forearm. Solve position and local width
+    // together: l = distance - anchorFactor * (width + widthSlope * l).
+    // Using the wider remote sample to position the narrower wrist left the
+    // watch displaced toward the elbow after otherwise successful recovery.
+    const divisor = 1 + anchorFactor * (measured.widthSlope || 0);
+    if (divisor < .5 || divisor > 1.5) return pose;
+    longitudinal = (distance - anchorFactor * measured.width) / divisor;
   }
   longitudinal = Math.max(-expectedWidth * 1.2, Math.min(expectedWidth * 1.2, longitudinal));
   const fittedCenter = measured.center.map((v, i) => v + measured.along[i] * longitudinal);
@@ -100,6 +111,6 @@ export function fitObservedForearm(pose, skin, { crop, mirror, planeW, planeH, d
       (0.5 - measured.center[1] / height) * planeH / crop.y, pose.position[2],
     ],
     unitsPerMm: observedWidth / pose.wristMm,
-    contour: measured,
+    contour: { ...measured, method },
   };
 }

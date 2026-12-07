@@ -8,9 +8,10 @@ import { coverTransform, estimateWrist, createAnatomyCalibration } from "./wrist
 import { DEFAULT_PROFILE, inspectGlb, validateProfile } from "./model-profile.js?v=23";
 import { detectBraceletOpening, inferWatchAlignment } from "./bracelet-fit.js?v=23";
 import { createSkinOcclusion } from "./skin-occlusion.js?v=28";
-import { fitObservedForearm } from "./contour-fit.js?v=29";
+import { fitObservedForearm } from "./contour-fit.js?v=30";
 import { createPoseFilter } from "./pose-filter.js?v=24";
 import { createGpuTimer } from "./gpu-timer.js?v=29";
+import { repairForearmMask } from "./forearm-mask.js?v=30";
 
 function disposeObject(object) {
   const geometries = new Set(), materials = new Set(), textures = new Set();
@@ -95,7 +96,7 @@ export async function createWatchTryOn(canvas) {
   let frameProcessMs = 0;
   let lastTiming = null;
   let cachedArm = null, selected = null, hasPose = false, trackingErrors = 0;
-  let options = { hand: "auto", useForearm: false, showAxes: false };
+  let options = { hand: "auto", useForearm: false, showAxes: false, requireContour: false };
   const invalidate = () => { renderDirty = true; };
   controls.addEventListener?.("change", invalidate);
   const position = new THREE.Vector3(), rotation = new THREE.Quaternion();
@@ -467,6 +468,9 @@ export async function createWatchTryOn(canvas) {
   function processFrame(now, packet = null) {
     const processStarted = performance.now();
     let pose = null;
+    let sawHand = false;
+    let frameStatus = "no-hand";
+    let skin = packet?.skin || null;
     try {
       if (packet?.error) throw new Error(packet.error);
       const timestamp = packet?.timestamp ?? Math.max(now, lastTimestamp + 0.01);
@@ -474,12 +478,12 @@ export async function createWatchTryOn(canvas) {
       lastTimestamp = timestamp;
       lastPacketAt = now;
       lastTiming = packet?.timing || null;
-      skinOcclusion.setMask(packet?.skin);
       if (packet?.warning && packet.warning !== lastWarning) {
         lastWarning = packet.warning;
         emit("watch-warning", { message: packet.warning });
       }
       const hand = chooseHand(detections);
+      sawHand = !!hand;
       if (hand) {
         if ((!packet || hands.inline) && options.useForearm && arm && now - lastArmAt >= 125) {
           lastArmAt = now;
@@ -502,14 +506,24 @@ export async function createWatchTryOn(canvas) {
         const view = { crop: crop(), mirror, ...planeSize(), depthRatio: profile.wristDepthRatio,
           previousPose: track.forearm && timestamp - track.forearm.timestamp <= 300 ? track.forearm.pose : null };
         pose = estimateWrist(hand, forearm, { ...view, anatomy, continuity });
-        pose = fitObservedForearm(pose, packet?.skin, view);
-        if (pose && place(pose, timestamp)) {
+        skin = repairForearmMask(skin, pose, view);
+        pose = fitObservedForearm(pose, skin, view);
+        if (pose?.contour) {
+          // A first fit can correct a biased landmark anchor. Retry hole
+          // recovery against that observed forearm, not a guessed wider mask.
+          const refined = repairForearmMask(skin, pose, view);
+          if (refined !== skin) {
+            skin = refined;
+            pose = fitObservedForearm(pose, skin, view);
+          }
+        }
+        if (pose && (!options.requireContour || pose.contour) && place(pose, timestamp)) {
           track.continuity = { ...continuity, normal: [...pose.basis.z] };
           if (pose.contour) track.forearm = { pose, timestamp };
           lastRawPose = pose;
           selected = { handedness: hand.handedness, x: hand.landmarks[0].x, y: hand.landmarks[0].y };
           lastSeen = now;
-          setStatus(pose.contour ? "hand-arm" : "hand");
+          frameStatus = pose.contour ? "hand-arm" : "hand";
         } else pose = null;
       }
       trackingErrors = 0;
@@ -526,23 +540,31 @@ export async function createWatchTryOn(canvas) {
       const age = now - lastSeen;
       // During a short hand dropout, follow observed skin rather than leaving
       // the watch floating over the next camera frame.
-      if (age <= 320 && hasPose && lastRawPose && packet?.skin) {
-        const bridged = fitObservedForearm({ ...lastRawPose, contour: null }, packet.skin,
+      if (age <= 320 && hasPose && lastRawPose && skin) {
+        const bridged = fitObservedForearm({ ...lastRawPose, contour: null }, skin,
           { crop: crop(), mirror, ...planeSize(), depthRatio: profile.wristDepthRatio });
         if (bridged.contour && place(bridged, packet.timestamp)) {
           lastRawPose = bridged;
           pose = bridged;
         }
       }
-      const hold = hasPose && (!!pose || age <= 180);
+      const hold = hasPose && (!!pose || (!options.requireContour && age <= 180));
       watch.visible = hold;
-      setStatus(hold ? "holding" : "no-hand");
+      frameStatus = hold ? "holding" : sawHand && options.requireContour ? "aligning" : "no-hand";
     }
+    skinOcclusion.setMask(skin);
     if (pose) skinOcclusion.setSurface(pose,
       { crop: crop(), mirror, ...planeSize(), depthRatio: profile.wristDepthRatio,
         centerDepth: 600 - pose.position[2] });
+    // A neighboring contour can recover the anchor while the current wrist
+    // itself is still unobserved. That is not enough for worn-watch coverage.
+    if (pose && options.requireContour && !skinOcclusion.getSurface().usable) {
+      watch.visible = false;
+      frameStatus = sawHand ? "aligning" : "no-hand";
+    }
+    setStatus(frameStatus);
     if (options.debugFrames) emit("watch-debug-frame", {
-      skin: packet?.skin, hands: packet?.hands?.length ?? null, contour: pose?.contour || null,
+      skin, hands: packet?.hands?.length ?? null, contour: pose?.contour || null,
       visible: watch.visible, anchor: position.toArray(), scale: scale.wrist,
       surface: skinOcclusion.getSurface(), timing: lastTiming,
     });
@@ -675,6 +697,8 @@ export async function createWatchTryOn(canvas) {
     renderDirty = true;
     const changedHand = value.hand !== undefined && value.hand !== options.hand;
     options = { ...options, ...value };
+    if (options.requireContour && mode === "live" &&
+        (!lastRawPose?.contour || !skinOcclusion.getSurface().usable)) watch.visible = false;
     axes.visible = options.showAxes;
     if (changedHand) {
       anatomyByHand.clear();

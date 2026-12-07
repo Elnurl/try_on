@@ -611,6 +611,58 @@ test("without a real mask the model is not clipped by invented arm geometry", as
   } finally { s.engine.dispose(); }
 });
 
+test("realistic page mode never presents landmark-only placement as a worn watch", async () => {
+  const s = await setup();
+  let packet, debug;
+  s.createHands = async () => ({
+    submitFrame() { return true; }, takeFrame() { const value = packet; packet = null; return value; },
+    discardFrames() { packet = null; }, close() {},
+  });
+  s.canvas.addEventListener("watch-debug-frame", ({ detail }) => { debug = detail; });
+  const deliver = (timestamp, skin) => {
+    packet = { timestamp, hands: [makeHand()], skin,
+      frame: { width: 640, height: 360, close() {} } };
+    s.tick(timestamp + 20);
+  };
+  const observed = () => {
+    const data = new Uint8Array(640 * 360);
+    for (let y = 180; y < 360; y++) for (let x = 283; x <= 357; x++) data[y * 640 + x] = 255;
+    return { data, width: 640, height: 360 };
+  };
+  try {
+    s.engine.setOptions({ requireContour: true, debugFrames: true });
+    await s.engine.setModel(makeBraceletGlb());
+    await s.engine.startCamera();
+    deliver(2000, null);
+    assert.equal(s.watch().visible, false);
+    assert.equal(s.engine.getStatus().status, "aligning");
+    deliver(2050, observed());
+    assert.equal(s.watch().visible, true);
+    assert.ok(debug.contour);
+    assert.equal(debug.surface.usable, true, "visible placement has a usable real-mask front surface");
+    const mask = observed();
+    const x = Math.round(debug.contour.center[0]), y = Math.round(debug.contour.center[1]);
+    for (let yy = y - 1; yy <= y + 1; yy++) for (let xx = x - 1; xx <= x + 1; xx++)
+      mask.data[yy * 640 + xx] = 0;
+    deliver(2100, mask);
+    assert.equal(s.watch().visible, true);
+    assert.equal(mask.data[y * 640 + x], 0, "source mask is immutable");
+    assert.equal(debug.skin.data[y * 640 + x], 255, "bounded enclosed wrist holes cannot expose the rear strap");
+    assert.ok(debug.skin.repairedPixels >= 9);
+    const missingWrist = observed();
+    for (let yy = y - 15; yy <= y + 15; yy++) missingWrist.data.fill(0, yy * 640, (yy + 1) * 640);
+    deliver(2125, missingWrist);
+    assert.ok(debug.contour, "an intact adjacent arm can still recover the wrist anchor");
+    assert.equal(debug.surface.usable, false, "the current wrist surface remains genuinely unknown");
+    assert.equal(s.watch().visible, false, "a neighboring contour alone must not expose a floating strap");
+    assert.equal(s.engine.getStatus().status, "aligning");
+    deliver(2150, { data: new Uint8Array(640 * 360).fill(255), width: 640, height: 360 });
+    assert.equal(s.watch().visible, false, "do not freeze an old fitted watch over an unsupported new body mask");
+    deliver(2200, observed());
+    assert.equal(s.watch().visible, true, "actual observed wrist reacquires without restarting the camera");
+  } finally { s.engine.dispose(); }
+});
+
 test("short hand loss follows observed arm motion instead of pinning the watch in space", async () => {
   const s = await setup();
   let packet;
