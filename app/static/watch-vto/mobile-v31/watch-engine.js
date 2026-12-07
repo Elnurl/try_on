@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { createHandTracker } from "../hand-tracker.js?v=29";
+import { createHandTracker } from "./hand-tracker.js?v=31.3";
 import { createArmTracker } from "../arm-tracker.js?v=24";
 import { coverTransform, estimateWrist, createAnatomyCalibration } from "../wrist-math.js?v=28";
 import { DEFAULT_PROFILE, inspectGlb, validateProfile } from "../model-profile.js?v=23";
@@ -13,6 +13,7 @@ import { createPoseFilter } from "../pose-filter.js?v=24";
 import { createGpuTimer } from "../gpu-timer.js?v=29";
 import { repairForearmMask } from "../forearm-mask.js?v=30";
 import { rollStableScale } from "./roll-scale.js?v=31.2";
+import { seedScaleFromMask } from "./mask-scale.js?v=31.3";
 
 function disposeObject(object) {
   const geometries = new Set(), materials = new Set(), textures = new Set();
@@ -508,8 +509,13 @@ export async function createWatchTryOn(canvas) {
           previousPose: track.forearm && timestamp - track.forearm.timestamp <= 300 ? track.forearm.pose : null };
         pose = estimateWrist(hand, forearm, { ...view, anatomy, continuity });
         pose = rollStableScale(pose, hand.landmarks, view, track);
-        skin = repairForearmMask(skin, pose, view);
-        pose = fitObservedForearm(pose, skin, view);
+        const seeded = skin ? seedScaleFromMask(pose, skin, view) : pose;
+        const seededFit = seeded !== pose ? fitObservedForearm(seeded, skin, view) : null;
+        if (seededFit?.contour) pose = seededFit;
+        else {
+          skin = repairForearmMask(skin, pose, view);
+          pose = fitObservedForearm(pose, skin, view);
+        }
         if (pose?.contour) {
           // A first fit can correct a biased landmark anchor. Retry hole
           // recovery against that observed forearm, not a guessed wider mask.

@@ -1,4 +1,4 @@
-import { createWatchTryOn } from "./watch-engine.js?v=31.2";
+import { createWatchTryOn } from "./watch-engine.js?v=31.3";
 import { DEFAULT_PROFILE, inspectGlb, prepareGlb, validateProfile, resolveModelProfile } from "../model-profile.js?v=23";
 
 const $ = (id) => document.getElementById(id);
@@ -41,7 +41,7 @@ function onStatus(detail) {
   const live = detail.mode === "live";
   $("modeLabel").textContent = live ? "Canlı kamera" : "3D baxış · sürüşdürərək çevir";
   $("metrics").hidden = !live;
-  if (!live) $("performance").textContent = "v31.2 · Canlı kamera açıldıqda yenidən ölçüləcək.";
+  if (!live) $("performance").textContent = "v31.3 · Canlı kamera açıldıqda yenidən ölçüləcək.";
   $("hint").hidden = live && ["hand", "hand-arm"].includes(detail.status);
   $("hint").textContent = live
     ? "Əlini açıq saxla; bilək görünsün. Qolunu yavaşca çevir."
@@ -128,7 +128,7 @@ canvas.addEventListener("watch-metrics", (event) => {
   const modelStatus = { original: "orijinal keyfiyyət", ready: "hazır", preparing: "hazırlanır", unchanged: "orijinal",
     unavailable: "optimallaşdırma açıla bilmədi", disposed: "bağlıdır" }[model?.status] || "—";
   $("performance").textContent = [
-    "v31.2", `əl ${delegates?.hand || "—"}: ${ms(timing?.handMs)}`,
+    "v31.3", `əl ${delegates?.hand || "—"}: ${ms(timing?.handMs)}`,
     `maska ${delegates?.skin || "—"}: ${ms(timing?.skinMs)}`,
     `kadr hazırlığı: ${ms(timing?.captureMs)}`, `ümumi ötürmə: ${ms(timing?.roundTripMs)}`,
     `oturuş/örtülmə: ${ms(frameProcessMs)}`, `çəkim əmrləri: ${ms(renderSubmitMs)}`,
