@@ -6,7 +6,7 @@ import { createHandTracker as createSharedHandTracker } from "../hand-tracker.js
 async function createArmWorkerTracker() {
   if (typeof Worker === "undefined" || typeof createImageBitmap === "undefined" ||
       typeof OffscreenCanvas === "undefined") throw new Error("Worker video API yoxdur.");
-  const worker = new Worker(new URL("./vision-worker.js?v=31.3", import.meta.url));
+  const worker = new Worker(new URL("./vision-worker.js?v=31.4", import.meta.url));
   const client = createFrameClient(worker, (source) => {
     const w = source.videoWidth || source.width, h = source.videoHeight || source.height;
     const factor = Math.min(1, 640 / Math.max(w, h));

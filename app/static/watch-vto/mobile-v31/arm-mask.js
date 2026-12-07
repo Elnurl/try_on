@@ -34,11 +34,44 @@ export function promptedComponent(categories, width, height, point) {
   }
   // A prompt that landed on the background floods most of the frame.
   if (count > categories.length * 0.75) return null;
-  return { data, width, height };
+  // Shadows, highlights or a strap can punch holes into the arm. Background
+  // fully enclosed by the arm is never real background, so fill it.
+  const outside = new Uint8Array(categories.length);
+  let n = 0;
+  const seed = (i) => { if (!data[i] && !outside[i]) { outside[i] = 1; queue[n++] = i; } };
+  for (let x = 0; x < width; x++) { seed(x); seed((height - 1) * width + x); }
+  for (let y = 0; y < height; y++) { seed(y * width); seed(y * width + width - 1); }
+  for (let q = 0; q < n; q++) {
+    const i = queue[q], x = i % width;
+    if (x > 0) seed(i - 1);
+    if (x < width - 1) seed(i + 1);
+    if (i >= width) seed(i - width);
+    if (i < categories.length - width) seed(i + width);
+  }
+  for (let i = 0; i < data.length; i++) if (!data[i] && !outside[i]) { data[i] = 255; count++; }
+  return { data, width, height, area: count };
+}
+
+// Re-centre a prompt on the arm it segmented, so it follows a moving forearm
+// while the hand (and its landmarks) is out of view.
+export function followPrompt(mask, point, radius = 0.08) {
+  const { data, width, height } = mask;
+  const cx = point.x * width, cy = point.y * height, r = radius * Math.max(width, height);
+  let sx = 0, sy = 0, n = 0;
+  for (let y = Math.max(0, Math.floor(cy - r)); y <= Math.min(height - 1, Math.ceil(cy + r)); y++) {
+    for (let x = Math.max(0, Math.floor(cx - r)); x <= Math.min(width - 1, Math.ceil(cx + r)); x++) {
+      const px = x + 0.5, py = y + 0.5;
+      if (data[y * width + x] && (px - cx) ** 2 + (py - cy) ** 2 <= r * r) { sx += px; sy += py; n++; }
+    }
+  }
+  return n ? { x: sx / n / width, y: sy / n / height } : null;
 }
 
 export function segmentArm(segmenter, frame, landmarks) {
-  const keypoint = armPrompt(landmarks);
+  return segmentAt(segmenter, frame, armPrompt(landmarks));
+}
+
+export function segmentAt(segmenter, frame, keypoint) {
   if (!keypoint) return null;
   let mask = null;
   // Output masks are only valid inside the callback; copy before returning.

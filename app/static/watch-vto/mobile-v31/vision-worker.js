@@ -1,7 +1,9 @@
 // Classic worker: MediaPipe's WASM loader uses importScripts internally.
 // Phone variant: the forearm silhouette comes from a point-prompted object
 // segmenter; the selfie skin class is only a fallback when that cannot load.
-let hand, armSegmenter, segmenter, copySkinMask, closeSegmentation, resultHands, segmentArm;
+let hand, armSegmenter, segmenter, copySkinMask, closeSegmentation, resultHands;
+let segmentArm, segmentAt, armPrompt, followPrompt, armHint = null;
+const ARM_BRIDGE_MS = 3000;
 let skinIndex = 2, warning = "", lastTimestamp = -1;
 let arm = null, armFailed = false, cachedArm = null, lastArmAt = -Infinity;
 let maskSource, lastHandAt = -Infinity, activeGeneration = -1;
@@ -14,11 +16,11 @@ self.onmessage = async ({ data }) => {
         import("/static/vendor/mediapipe/vision_bundle.mjs"),
         import("../skin-mask.js?v=26"),
         import("../vision-pipeline.js?v=29"),
-        import("./arm-mask.js?v=31.3"),
+        import("./arm-mask.js?v=31.4"),
       ]);
       ({ copySkinMask, closeSegmentation } = skin);
       ({ resultHands } = pipeline);
-      ({ segmentArm } = armMask);
+      ({ segmentArm, segmentAt, armPrompt, followPrompt } = armMask);
       maskSource = skin.createMaskSource(new OffscreenCanvas(1, 1));
       const vision = await mp.FilesetResolver.forVisionTasks("/static/vendor/mediapipe/wasm");
       const buildHand = (delegate) => mp.HandLandmarker.createFromOptions(vision, {
@@ -68,6 +70,7 @@ self.onmessage = async ({ data }) => {
     activeGeneration = generation;
     lastHandAt = -Infinity;
     cachedArm = null;
+    armHint = null;
   }
   let timestamp = Math.max(data.timestamp, lastTimestamp + 1);
   lastTimestamp = timestamp;
@@ -97,9 +100,22 @@ self.onmessage = async ({ data }) => {
     }
     let skin = null;
     const skinStarted = performance.now();
-    if (armSegmenter && hands.length) {
+    if (armSegmenter && (hands.length || (armHint && timestamp - armHint.at <= ARM_BRIDGE_MS))) {
       try {
-        skin = segmentArm(armSegmenter, frame, hands[0].landmarks);
+        if (hands.length) {
+          skin = segmentArm(armSegmenter, frame, hands[0].landmarks);
+          const point = armPrompt(hands[0].landmarks);
+          armHint = skin && point ? { point, area: skin.area, at: timestamp } : null;
+        } else {
+          // Fingers out of view or a closed fist: keep segmenting the same
+          // forearm. Losing the hand roughly halves the silhouette; anything
+          // far smaller or larger is no longer that arm.
+          skin = segmentAt(armSegmenter, frame, armHint.point);
+          const point = skin && skin.area > armHint.area * 0.25 && skin.area < armHint.area * 2
+            ? followPrompt(skin, armHint.point) : null;
+          if (point) armHint.point = point;
+          else { skin = null; armHint = null; }
+        }
       } catch {
         armSegmenter.close();
         armSegmenter = null;

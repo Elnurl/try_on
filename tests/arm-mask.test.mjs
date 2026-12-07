@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { armPrompt, promptedComponent, segmentArm } from "../app/static/watch-vto/mobile-v31/arm-mask.js";
+import { armPrompt, followPrompt, promptedComponent, segmentArm } from "../app/static/watch-vto/mobile-v31/arm-mask.js";
 
 const hand = (wrist, middle) => {
   const lm = [];
@@ -32,6 +32,20 @@ test("only the segment under the prompt is kept", () => {
   assert.equal(promptedComponent(categories, 4, 3, null), null);
 });
 
+test("holes enclosed by the arm are filled, open notches are not", () => {
+  const categories = Uint8Array.of(
+    0, 0, 0, 0, 0,
+    0, 1, 1, 1, 0,
+    0, 1, 0, 1, 0,
+    0, 1, 1, 1, 0,
+    0, 1, 0, 1, 0,
+  );
+  const mask = promptedComponent(categories, 5, 5, { x: 0.3, y: 0.3 });
+  assert.equal(mask.data[2 * 5 + 2], 255);
+  assert.equal(mask.data[4 * 5 + 2], 0);
+  assert.equal(mask.area, 11);
+});
+
 test("the mask is copied inside the segmenter callback", () => {
   const raw = Uint8Array.of(0, 1, 1, 0, 1, 1, 0, 0, 0);
   const segmenter = {
@@ -43,4 +57,15 @@ test("the mask is copied inside the segmenter callback", () => {
   };
   const mask = segmentArm(segmenter, {}, hand([0.6, 0.3], [0.9, 0.3]));
   assert.deepEqual([...mask.data], [0, 255, 255, 0, 255, 255, 0, 0, 0]);
+  assert.equal(mask.area, 4);
+});
+
+test("a hand-less prompt re-centres on the arm band it segmented", () => {
+  const data = new Uint8Array(100 * 100);
+  for (let y = 40; y < 60; y++) data.fill(255, y * 100, y * 100 + 100);
+  let p = { x: 0.5, y: 0.41 };
+  for (let i = 0; i < 6; i++) p = followPrompt({ data, width: 100, height: 100 }, p);
+  assert.ok(Math.abs(p.x - 0.5) < 0.002);
+  assert.ok(p.y > 0.46 && p.y < 0.54);
+  assert.equal(followPrompt({ data, width: 100, height: 100 }, { x: 0.5, y: 0.05 }), null);
 });

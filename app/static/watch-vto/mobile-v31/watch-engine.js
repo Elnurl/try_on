@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { createHandTracker } from "./hand-tracker.js?v=31.3";
+import { createHandTracker } from "./hand-tracker.js?v=31.4";
 import { createArmTracker } from "../arm-tracker.js?v=24";
 import { coverTransform, estimateWrist, createAnatomyCalibration } from "../wrist-math.js?v=28";
 import { DEFAULT_PROFILE, inspectGlb, validateProfile } from "../model-profile.js?v=23";
@@ -548,17 +548,21 @@ export async function createWatchTryOn(canvas) {
       const age = now - lastSeen;
       // During a short hand dropout, follow observed skin rather than leaving
       // the watch floating over the next camera frame.
-      if (age <= 320 && hasPose && lastRawPose && skin) {
+      // The worker only sends a hand-less mask while it still segments the
+      // same forearm, so the bridge is bounded by observation, not a timer.
+      if (age <= 3000 && hasPose && lastRawPose && skin) {
         const bridged = fitObservedForearm({ ...lastRawPose, contour: null }, skin,
           { crop: crop(), mirror, ...planeSize(), depthRatio: profile.wristDepthRatio });
-        if (bridged.contour && place(bridged, packet.timestamp)) {
+        if (bridged.contour && place(bridged, packet?.timestamp ?? lastTimestamp)) {
           lastRawPose = bridged;
           pose = bridged;
         }
       }
-      const hold = hasPose && (!!pose || (!options.requireContour && age <= 450));
+      // An observed mask without a fitting forearm means the arm left the
+      // wrist position; never leave the watch floating there.
+      const hold = hasPose && (!!pose || (!options.requireContour && !skin && age <= 450));
       watch.visible = hold;
-      frameStatus = hold ? "holding" : sawHand && options.requireContour ? "aligning" : "no-hand";
+      frameStatus = pose ? "hand-arm" : hold ? "holding" : sawHand && options.requireContour ? "aligning" : "no-hand";
     }
     skinOcclusion.setMask(skin);
     if (pose) skinOcclusion.setSurface(pose,
