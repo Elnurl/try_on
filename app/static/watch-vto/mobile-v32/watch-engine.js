@@ -7,7 +7,7 @@ import { createArmTracker } from "../arm-tracker.js?v=24";
 import { coverTransform, estimateWrist, createAnatomyCalibration } from "../wrist-math.js?v=28";
 import { DEFAULT_PROFILE, inspectGlb, validateProfile } from "../model-profile.js?v=23";
 import { detectBraceletOpening, inferWatchAlignment } from "./bracelet-fit.js?v=23";
-import { createSkinOcclusion } from "./skin-occlusion.js?v=32";
+import { createSkinOcclusion, isClaspFacing } from "./skin-occlusion.js?v=32.1";
 import { fitObservedForearm } from "../contour-fit.js?v=30";
 import { createPoseFilter } from "../pose-filter.js?v=24";
 import { createGpuTimer } from "../gpu-timer.js?v=29";
@@ -83,6 +83,7 @@ export async function createWatchTryOn(canvas) {
   let opening = null, openingKey = "";
   const anatomyByHand = new Map();
   let video = null, videoTexture = null, mirror = false, presented = null, presentationContext = null;
+  let rearCamera = false;
   let presentationBitmap = null, presentationIsBitmap = false;
   let liveTexture = null, presentationTexture = null;
   let videoSize = "";
@@ -145,6 +146,7 @@ export async function createWatchTryOn(canvas) {
     if (mode === "preview") framePreview();
   }
   function framePreview() {
+    skinOcclusion.setBand(null, NaN);
     if (!modelMount) return;
     renderDirty = true;
     const { planeW, planeH } = planeSize();
@@ -366,7 +368,9 @@ export async function createWatchTryOn(canvas) {
       stream.getVideoTracks()[0].addEventListener("ended", () => {
         if (video === candidate) stopCamera();
       }, { once: true });
-      mirror = (stream.getVideoTracks()[0].getSettings().facingMode || facingMode) === "user";
+      const activeFacing = stream.getVideoTracks()[0].getSettings().facingMode || facingMode;
+      mirror = activeFacing === "user";
+      rearCamera = activeFacing === "environment";
       if (hands.submitFrame) {
         presented = document.createElement("canvas");
         presented.width = Math.max(1, video.videoWidth);
@@ -467,7 +471,10 @@ export async function createWatchTryOn(canvas) {
       openingOffset.multiply(watch.scale).applyQuaternion(rotation);
       watch.position.sub(openingOffset);
     }
-    skinOcclusion.setBand(watch, fit ? opening.center[2] + 0.8 * opening.radiusZ - profile.pivot[2] : NaN);
+    const openingZ = fit ? opening.center[2] - profile.pivot[2] : 0;
+    const claspFacing = fit && rearCamera &&
+      isClaspFacing(camera.position, position, vz.set(0, 0, 1).applyQuaternion(rotation));
+    skinOcclusion.setBand(watch, fit ? openingZ + 0.8 * opening.radiusZ : NaN, claspFacing, openingZ);
     watch.visible = true;
     axes.visible = options.showAxes;
     skinOcclusion.setView(crop(), mirror, Math.max(1, Math.floor(width * pixelRatio)),

@@ -55,13 +55,14 @@ registerHooks({
   },
 });
 const { createWatchTryOn, isMobileTryOnDevice } = await import("../app/static/watch-vto/watch-engine.js");
+const { createWatchTryOn: createMobileV32 } = await import("../app/static/watch-vto/mobile-v32/watch-engine.js");
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} ≠ ${b}`);
 const deferred = () => {
   let resolve, reject;
   const promise = new Promise((a, b) => { resolve = a; reject = b; });
   return { promise, resolve, reject };
 };
-async function setup({ mobile = false, deviceRatio = 1 } = {}) {
+async function setup({ mobile = false, deviceRatio = 1, createEngine = createWatchTryOn } = {}) {
   const state = {
     detections: [makeHand()], calls: 0, closed: 0, stopped: 0,
     videos: [], tracks: [], statuses: [], fail: false,
@@ -113,7 +114,7 @@ async function setup({ mobile = false, deviceRatio = 1 } = {}) {
   const canvas = Object.assign(new EventTarget(), { clientWidth: 640, clientHeight: 480 });
   state.canvas = canvas;
   canvas.addEventListener("watch-status", (event) => state.statuses.push(event.detail));
-  state.engine = await createWatchTryOn(canvas);
+  state.engine = await createEngine(canvas);
   state.tick = (time, freshVideo = true) => {
     if (freshVideo) state.videos.forEach((v) => { v.currentTime += 1 / 30; });
     const next = state.next;
@@ -138,6 +139,32 @@ test("phone selection never uses desktop window size, pixel ratio or Windows tou
     { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X)", platform: "MacIntel", maxTouchPoints: 0 },
     { userAgent: "Mozilla/5.0 (X11; Linux x86_64)", userAgentData: { mobile: false } },
   ]) assert.equal(isMobileTryOnDevice(device), false, JSON.stringify(device));
+});
+
+test("v32 hides the far case only for clear rear-camera clasp views and clears the cut in preview", async () => {
+  for (const [facingMode, turn, expected] of [
+    ["environment", 0, 0], ["environment", Math.PI / 2, 0],
+    ["environment", Math.PI, 1], ["user", Math.PI, 0],
+  ]) {
+    const s = await setup({ mobile: true, createEngine: createMobileV32 });
+    try {
+      await s.engine.setModel(makeBraceletGlb());
+      s.tick(1000, false);
+      const mesh = s.watch().children.find((n) => n.type === "Group").children[0].children[0];
+      const shader = { uniforms: {}, vertexShader: "#include <common>\n#include <project_vertex>",
+        fragmentShader: "#include <common>\n#include <alphatest_fragment>" };
+      mesh.material.onBeforeCompile(shader);
+      await s.engine.startCamera({ facingMode });
+      s.detections = [makeHand(turn)];
+      s.tick(2000);
+      assert.equal(shader.uniforms.watchClaspFacing.value, expected, `${facingMode}, turn ${turn}`);
+      assert.equal(shader.uniforms.watchSkinEnabled.value, 0);
+      assert.match(shader.fragmentShader, /watchLocalZ >= watchBandZ\) discard/);
+      assert.match(shader.fragmentShader, /watchLocalZ <= watchOpeningZ/);
+      s.engine.stopCamera();
+      assert.equal(shader.uniforms.watchClaspFacing.value, 0);
+    } finally { s.engine.dispose(); }
+  }
 });
 
 test("legacy and prepared GLBs load through the real loader with normalized transforms", async () => {

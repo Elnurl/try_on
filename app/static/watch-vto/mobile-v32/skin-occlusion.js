@@ -1,6 +1,12 @@
 import * as THREE from "three";
 import { fillSkinSurface } from "../skin-surface.js?v=28";
 
+// Viewed from the clasp end (-Z). Side views are left to the original mask.
+export function isClaspFacing(camera, center, dialNormal) {
+  const ray = camera.clone().sub(center);
+  return ray.lengthSq() > 0 && ray.normalize().dot(dialNormal) < -0.8;
+}
+
 // The real skin silhouette determines where to occlude. Its observed sections
 // supply an approximate front surface, not a measured RGB-camera depth map.
 export function createSkinOcclusion() {
@@ -20,6 +26,7 @@ export function createSkinOcclusion() {
     // silhouette are hidden. The case (watch-local z above watchBandZ) is not.
     watchInverse: { value: new THREE.Matrix4() },
     watchBandEnabled: { value: 0 }, watchBandZ: { value: 0 },
+    watchClaspFacing: { value: 0 }, watchOpeningZ: { value: 0 },
   };
   const installed = new WeakSet();
   function install(root) {
@@ -46,8 +53,12 @@ varying float watchLocalZ;
 uniform sampler2D watchSkin;
 uniform float watchSkinEnabled, watchMirror, watchDepth, watchDepthMargin, watchSkinDepthScale;
 uniform float watchBandEnabled, watchBandZ;
+uniform float watchClaspFacing, watchOpeningZ;
 uniform vec2 watchCrop, watchViewport, watchSkinTexel;`).replace("#include <alphatest_fragment>", `
-if (watchSkinEnabled > 0.5) {
+// Only the distant case region gets a new cut. Preserve the near-side
+// clasp when the mask is missing or has holes; don't trim front links.
+if (watchClaspFacing > 0.5 && watchLocalZ >= watchBandZ) discard;
+if (watchSkinEnabled > 0.5 && !(watchClaspFacing > 0.5 && watchLocalZ <= watchOpeningZ)) {
   vec2 sourceUV = gl_FragCoord.xy / watchViewport;
   sourceUV.y = 1.0 - sourceUV.y;
   if (watchMirror > 0.5) sourceUV.x = 1.0 - sourceUV.x;
@@ -67,7 +78,7 @@ if (watchSkinEnabled > 0.5) {
 }
 #include <alphatest_fragment>`);
         };
-        material.customProgramCacheKey = function () { return key.call(this) + "|watch-real-skin-surface-3"; };
+        material.customProgramCacheKey = function () { return key.call(this) + "|watch-mobile-clasp-1"; };
         material.needsUpdate = true;
       }
     });
@@ -115,8 +126,10 @@ if (watchSkinEnabled > 0.5) {
       uniforms.watchDepthMargin.value = margin;
     },
     // object: the watch group; bandZ: watch-local z below which geometry is strap.
-    setBand(object, bandZ) {
+    setBand(object, bandZ, claspFacing = false, openingZ = 0) {
       uniforms.watchBandEnabled.value = object && Number.isFinite(bandZ) ? 1 : 0;
+      uniforms.watchClaspFacing.value = uniforms.watchBandEnabled.value && claspFacing ? 1 : 0;
+      uniforms.watchOpeningZ.value = openingZ;
       if (!uniforms.watchBandEnabled.value) return;
       object.updateMatrixWorld(true);
       uniforms.watchInverse.value.copy(object.matrixWorld).invert();
