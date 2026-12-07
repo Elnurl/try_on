@@ -19,8 +19,8 @@ test("setWrist enables the geometric rear-strap arc from the bracelet opening", 
   assert.equal(u.watchWristEnabled.value, 1);
   assert.equal(u.watchWristCenter.value.x, 0.1);
   assert.equal(u.watchWristCenter.value.y, 0.2);
-  assert.ok(Math.abs(u.watchWristRadii.value.x - 0.4 * 1.14) < 1e-9);
-  assert.ok(Math.abs(u.watchWristRadii.value.y - 0.25 * 1.14) < 1e-9);
+  assert.equal(u.watchWristRadii.value.x, 0.4);
+  assert.equal(u.watchWristRadii.value.y, 0.25);
   occ.setWrist(null);
   assert.equal(u.watchWristEnabled.value, 0);
   occ.dispose();
@@ -38,13 +38,14 @@ test("setBand only clips strap geometry below the case", () => {
   occ.dispose();
 });
 
-test("geometric wrist inflates radii and skips the jagged skin-depth fill", () => {
+test("geometric wrist still fills the observed skin surface for depth discard", () => {
   const occ = createSkinOcclusion();
   const watch = new THREE.Group();
   watch.updateMatrixWorld(true);
   occ.setWrist(watch, { center: [0, 0, 0], radiusX: 0.5, radiusZ: 0.3 }, new THREE.Vector3(0, 0, 600));
   assert.equal(occ.uniforms.watchWristEnabled.value, 1);
-  assert.ok(Math.abs(occ.uniforms.watchWristRadii.value.x - 0.5 * 1.14) < 1e-9);
+  // A tiny mask cannot form a surface, but the geometric flag must remain and
+  // skin discard must stay enabled so a bad opening cannot float the ring.
   const mask = { data: new Uint8Array(9), width: 3, height: 3 };
   mask.data[4] = 255;
   occ.setMask(mask);
@@ -53,7 +54,7 @@ test("geometric wrist inflates radii and skips the jagged skin-depth fill", () =
     { crop: { x: 1, y: 1 }, mirror: false, planeW: 100, planeH: 100, depthRatio: 0.65, centerDepth: 580 },
   );
   assert.equal(surface.geometric, true);
-  assert.equal(occ.uniforms.watchSkinDepthScale.value, 0);
   assert.equal(occ.uniforms.watchSkinEnabled.value, 1);
+  assert.equal(occ.uniforms.watchDepth.value, 580);
   occ.dispose();
 });

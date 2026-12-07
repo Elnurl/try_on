@@ -17,7 +17,7 @@ self.onmessage = async ({ data }) => {
         import("/static/vendor/mediapipe/vision_bundle.mjs"),
         import("../skin-mask.js?v=26"),
         import("../vision-pipeline.js?v=29"),
-        import("./arm-mask.js?v=31.7"),
+        import("./arm-mask.js?v=31.5"),
       ]);
       ({ copySkinMask, closeSegmentation } = skin);
       ({ resultHands } = pipeline);
@@ -28,8 +28,7 @@ self.onmessage = async ({ data }) => {
         canvas: new OffscreenCanvas(1, 1),
         baseOptions: { modelAssetPath: "/static/vendor/mediapipe/hand_landmarker.task", delegate },
         runningMode: "VIDEO", numHands: 1,
-        // Lower floors keep a side-on or partly closed hand from dropping out.
-        minHandDetectionConfidence: 0.35, minHandPresenceConfidence: 0.35, minTrackingConfidence: 0.35,
+        minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5,
       });
       try { hand = await buildHand("GPU"); delegates.hand = "GPU"; }
       catch { hand = await buildHand("CPU"); delegates.hand = "CPU"; }
@@ -113,7 +112,7 @@ self.onmessage = async ({ data }) => {
           skinTick++;
           // Reuse the last silhouette on alternate stable frames; the watch
           // still tracks landmarks every frame, so motion stays live.
-          if (moved || skinTick % 3 === 1 || !cachedSkin) {
+          if (moved || skinTick % 2 === 1 || !cachedSkin) {
             skin = segmentArm(armSegmenter, frame, hands[0].landmarks);
             cachedSkin = skin ? {
               data: new Uint8Array(skin.data), width: skin.width, height: skin.height, area: skin.area,

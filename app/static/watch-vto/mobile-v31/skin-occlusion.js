@@ -1,12 +1,13 @@
 import * as THREE from "three";
 import { fillSkinSurface } from "../skin-surface.js?v=28";
 
-// Phone bracelet visibility.
-// - Opening ellipse: smooth rear-strap cut (no mask stair-steps).
-// - Skin mask: only used to clip strap that leaves the arm, or as depth
-//   fallback when no ellipse is available. Running hard mask depth together
-//   with the ellipse left a jagged black bite through the strap.
+// Phone bracelet visibility. The opening ellipse hides the rear strap relative
+// to the camera; the observed arm supplies depth AND clips strap that leaves
+// the silhouette. Both run together: the ellipse alone used to disable skin
+// discard, so a missing/wrong opening left the whole ring floating on the arm.
 export function createSkinOcclusion() {
+  // RED uploads require WebGL2. RGBA also works on mobile/WebGL1 renderers;
+  // an unsupported RED upload silently left every rear strap fragment visible.
   let texture = new THREE.DataTexture(new Uint8Array([0, 128, 0, 255]), 1, 1, THREE.RGBAFormat);
   let currentMask = null;
   let surface = { usable: false, sections: 0 };
@@ -58,41 +59,36 @@ uniform vec2 watchWristCenter, watchWristRadii;
 uniform vec3 watchLocalCamera;
 uniform vec2 watchCrop, watchViewport, watchSkinTexel;`).replace("#include <alphatest_fragment>", `
 if (watchWristEnabled > 0.5) {
-  // Smooth rear arc. Slightly generous radii are applied on the CPU so the
-  // cut stays behind the arm instead of chewing the visible strap edge.
+  // Fragment-to-camera ray hides the bracelet arc behind the wrist.
   vec2 q = (watchLocalXZ - watchWristCenter) / watchWristRadii;
   vec2 ray = (watchLocalCamera.xz - watchLocalXZ) / watchWristRadii;
   float cameraDistance = length(ray);
   if (cameraDistance > 0.0001) {
-    if (dot(q, ray / cameraDistance) < -0.02) discard;
+    if (dot(q, ray / cameraDistance) < -0.035) discard;
   }
-} else if (watchSkinEnabled > 0.5) {
+}
+if (watchSkinEnabled > 0.5) {
   vec2 sourceUV = gl_FragCoord.xy / watchViewport;
   sourceUV.y = 1.0 - sourceUV.y;
   if (watchMirror > 0.5) sourceUV.x = 1.0 - sourceUV.x;
   sourceUV = (sourceUV - 0.5) * watchCrop + 0.5;
   vec4 skin = texture2D(watchSkin, sourceUV);
   float surfaceOffset = (skin.g * 255.0 - 128.0) / 127.0 * watchSkinDepthScale;
+  // Hide strap that sits behind the observed front skin.
   if (skin.r > 0.5 && watchViewDepth > watchDepth - surfaceOffset + watchDepthMargin) discard;
-}
-if (watchSkinEnabled > 0.5 && watchBandEnabled > 0.5 && watchLocalZ < watchBandZ) {
-  // Soft neighborhood so mask stair-steps do not nibble the strap outline.
-  vec2 sourceUV = gl_FragCoord.xy / watchViewport;
-  sourceUV.y = 1.0 - sourceUV.y;
-  if (watchMirror > 0.5) sourceUV.x = 1.0 - sourceUV.x;
-  sourceUV = (sourceUV - 0.5) * watchCrop + 0.5;
-  vec2 t = watchSkinTexel;
-  float arm = 0.0;
-  for (int oy = -1; oy <= 1; oy++) {
-    for (int ox = -1; ox <= 1; ox++) {
-      arm = max(arm, texture2D(watchSkin, sourceUV + vec2(float(ox) * t.x, float(oy) * t.y)).r);
-    }
+  if (watchBandEnabled > 0.5 && watchLocalZ < watchBandZ) {
+    // Strap fragments that leave the observed arm are not worn on it.
+    float arm = max(skin.r, max(
+      max(texture2D(watchSkin, sourceUV + vec2(watchSkinTexel.x, 0.0)).r,
+          texture2D(watchSkin, sourceUV - vec2(watchSkinTexel.x, 0.0)).r),
+      max(texture2D(watchSkin, sourceUV + vec2(0.0, watchSkinTexel.y)).r,
+          texture2D(watchSkin, sourceUV - vec2(0.0, watchSkinTexel.y)).r)));
+    if (arm < 0.5) discard;
   }
-  if (arm < 0.25) discard;
 }
 #include <alphatest_fragment>`);
         };
-        material.customProgramCacheKey = function () { return key.call(this) + "|watch-phone-wrist-arc-3"; };
+        material.customProgramCacheKey = function () { return key.call(this) + "|watch-phone-wrist-arc-2"; };
         material.needsUpdate = true;
       }
     });
@@ -125,16 +121,12 @@ if (watchSkinEnabled > 0.5 && watchBandEnabled > 0.5 && watchLocalZ < watchBandZ
     },
     setSurface(pose, view) {
       if (!currentMask || !pose) return surface;
-      // Ellipse already hides the rear strap; skip the expensive depth fill.
-      if (uniforms.watchWristEnabled.value > 0.5) {
-        surface = { usable: true, sections: 0, geometric: true };
-        uniforms.watchSkinDepthScale.value = 0;
-        if (Number.isFinite(view.centerDepth)) uniforms.watchDepth.value = view.centerDepth;
-        return surface;
-      }
+      // Always build the observed front surface. Geometric arc alone used to
+      // skip this and leave a floating ring when the opening was wrong.
       surface = fillSkinSurface(texture.image.data, currentMask, pose, view);
       uniforms.watchSkinDepthScale.value = surface.usable ? pose.unitsPerMm * pose.wristMm : 0;
       if (Number.isFinite(view.centerDepth)) uniforms.watchDepth.value = view.centerDepth;
+      if (uniforms.watchWristEnabled.value > 0.5) surface = { ...surface, geometric: true };
       texture.needsUpdate = true;
       return surface;
     },
@@ -153,6 +145,7 @@ if (watchSkinEnabled > 0.5 && watchBandEnabled > 0.5 && watchLocalZ < watchBandZ
       uniforms.watchInverse.value.copy(object.matrixWorld).invert();
       uniforms.watchBandZ.value = bandZ;
     },
+    // Opening coordinates already include the displayed model's pivot shift.
     setWrist(object, opening, cameraPosition) {
       const valid = object && opening?.center?.length === 3 &&
         opening.center.every(Number.isFinite) &&
@@ -165,8 +158,7 @@ if (watchSkinEnabled > 0.5 && watchBandEnabled > 0.5 && watchLocalZ < watchBandZ
       uniforms.watchInverse.value.copy(object.matrixWorld).invert();
       uniforms.watchLocalCamera.value.copy(cameraPosition).applyMatrix4(uniforms.watchInverse.value);
       uniforms.watchWristCenter.value.set(opening.center[0], opening.center[2]);
-      // Inflate so the cut stays behind the arm, not through the front strap.
-      uniforms.watchWristRadii.value.set(opening.radiusX * 1.14, opening.radiusZ * 1.14);
+      uniforms.watchWristRadii.value.set(opening.radiusX, opening.radiusZ);
     },
     dispose() { texture.dispose(); },
   };
