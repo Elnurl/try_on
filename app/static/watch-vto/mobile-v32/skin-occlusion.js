@@ -1,9 +1,11 @@
 import * as THREE from "three";
 import { fillSkinSurface } from "../skin-surface.js?v=28";
 
-// Mobile occlusion uses the bracelet opening's 3D wrist cylinder instead of
-// trimming front straps with selfie-multiclass masks that fail on bare arms.
+// The real skin silhouette determines where to occlude. Its observed sections
+// supply an approximate front surface, not a measured RGB-camera depth map.
 export function createSkinOcclusion() {
+  // RED uploads require WebGL2. RGBA also works on mobile/WebGL1 renderers;
+  // an unsupported RED upload silently left every rear strap fragment visible.
   let texture = new THREE.DataTexture(new Uint8Array([0, 128, 0, 255]), 1, 1, THREE.RGBAFormat);
   let currentMask = null;
   let surface = { usable: false, sections: 0 };
@@ -14,12 +16,10 @@ export function createSkinOcclusion() {
     watchMirror: { value: 0 }, watchDepth: { value: 600 }, watchDepthMargin: { value: 0 },
     watchSkinDepthScale: { value: 0 },
     watchSkinTexel: { value: new THREE.Vector2(1, 1) },
+    // A strap hugs the wrist, so band fragments outside the observed arm
+    // silhouette are hidden. The case (watch-local z above watchBandZ) is not.
     watchInverse: { value: new THREE.Matrix4() },
     watchBandEnabled: { value: 0 }, watchBandZ: { value: 0 },
-    watchWristEnabled: { value: 0 },
-    watchWristCenter: { value: new THREE.Vector2() },
-    watchWristRadii: { value: new THREE.Vector2(1, 1) },
-    watchLocalCamera: { value: new THREE.Vector3() },
   };
   const installed = new WeakSet();
   function install(root) {
@@ -36,41 +36,17 @@ export function createSkinOcclusion() {
             .replace("#include <common>", `#include <common>
 varying float watchViewDepth;
 varying float watchLocalZ;
-varying vec2 watchLocalXZ;
 uniform mat4 watchInverse;`)
             .replace("#include <project_vertex>", `#include <project_vertex>
 watchViewDepth = -mvPosition.z;
-vec3 watchLocalPosition = (watchInverse * modelMatrix * vec4(transformed, 1.0)).xyz;
-watchLocalZ = watchLocalPosition.z;
-watchLocalXZ = watchLocalPosition.xz;`);
+watchLocalZ = (watchInverse * modelMatrix * vec4(transformed, 1.0)).z;`);
           shader.fragmentShader = shader.fragmentShader.replace("#include <common>", `#include <common>
 varying float watchViewDepth;
 varying float watchLocalZ;
-varying vec2 watchLocalXZ;
 uniform sampler2D watchSkin;
 uniform float watchSkinEnabled, watchMirror, watchDepth, watchDepthMargin, watchSkinDepthScale;
 uniform float watchBandEnabled, watchBandZ;
-uniform float watchWristEnabled;
-uniform vec2 watchWristCenter, watchWristRadii;
-uniform vec3 watchLocalCamera;
 uniform vec2 watchCrop, watchViewport, watchSkinTexel;`).replace("#include <alphatest_fragment>", `
-if (watchWristEnabled > 0.5) {
-  vec2 p = (watchLocalXZ - watchWristCenter) / watchWristRadii;
-  vec2 ray = (watchLocalCamera.xz - watchWristCenter) / watchWristRadii - p;
-  float rayLen = length(ray);
-  if (rayLen > 0.0001) {
-    vec2 dir = ray / rayLen;
-    float alongCam = dot(p, dir);
-    float acrossCam = abs(p.x * dir.y - p.y * dir.x);
-    // Let the full strap thickness ([0.97..1.14]) curve around the tangent
-    // before tucking behind the wrist (0.93). Only widen to 1.18 when viewing
-    // from the palmar underside (dir.y < -0.35) so side-profile views never
-    // slice off the back half of the watch bezel sitting on top of the wrist.
-    float palmarView = 1.0 - smoothstep(-0.75, -0.35, dir.y);
-    float silhouette = mix(0.93, 1.18, palmarView * (1.0 - smoothstep(-0.68, -0.30, alongCam)));
-    if (alongCam < -0.05 && acrossCam < silhouette) discard;
-  }
-}
 if (watchSkinEnabled > 0.5) {
   vec2 sourceUV = gl_FragCoord.xy / watchViewport;
   sourceUV.y = 1.0 - sourceUV.y;
@@ -79,10 +55,19 @@ if (watchSkinEnabled > 0.5) {
   vec4 skin = texture2D(watchSkin, sourceUV);
   float surfaceOffset = (skin.g * 255.0 - 128.0) / 127.0 * watchSkinDepthScale;
   if (skin.r > 0.5 && watchViewDepth > watchDepth - surfaceOffset + watchDepthMargin) discard;
+  if (watchBandEnabled > 0.5 && watchLocalZ < watchBandZ) {
+    // One mask texel of tolerance keeps the strap's own thickness at the edge.
+    float arm = max(skin.r, max(
+      max(texture2D(watchSkin, sourceUV + vec2(watchSkinTexel.x, 0.0)).r,
+          texture2D(watchSkin, sourceUV - vec2(watchSkinTexel.x, 0.0)).r),
+      max(texture2D(watchSkin, sourceUV + vec2(0.0, watchSkinTexel.y)).r,
+          texture2D(watchSkin, sourceUV - vec2(0.0, watchSkinTexel.y)).r)));
+    if (arm < 0.5) discard;
+  }
 }
 #include <alphatest_fragment>`);
         };
-        material.customProgramCacheKey = function () { return key.call(this) + "|watch-mobile-wrist-v32-6"; };
+        material.customProgramCacheKey = function () { return key.call(this) + "|watch-real-skin-surface-3"; };
         material.needsUpdate = true;
       }
     });
@@ -100,7 +85,7 @@ if (watchSkinEnabled > 0.5) {
         texture = new THREE.DataTexture(new Uint8Array(mask.width * mask.height * 4),
           mask.width, mask.height, THREE.RGBAFormat);
         texture.minFilter = texture.magFilter = THREE.LinearFilter;
-        texture.flipY = false;
+        texture.flipY = false; // Raw rows and shader UV both use source top-left.
         texture.unpackAlignment = 1;
         uniforms.watchSkin.value = texture;
         uniforms.watchSkinTexel.value.set(1 / mask.width, 1 / mask.height);
@@ -129,26 +114,13 @@ if (watchSkinEnabled > 0.5) {
       uniforms.watchDepth.value = depth;
       uniforms.watchDepthMargin.value = margin;
     },
+    // object: the watch group; bandZ: watch-local z below which geometry is strap.
     setBand(object, bandZ) {
       uniforms.watchBandEnabled.value = object && Number.isFinite(bandZ) ? 1 : 0;
       if (!uniforms.watchBandEnabled.value) return;
       object.updateMatrixWorld(true);
       uniforms.watchInverse.value.copy(object.matrixWorld).invert();
       uniforms.watchBandZ.value = bandZ;
-    },
-    setWrist(object, opening, cameraPosition) {
-      const valid = object && opening?.center?.length === 3 &&
-        opening.center.every(Number.isFinite) &&
-        Number.isFinite(opening.radiusX) && opening.radiusX > 0 &&
-        Number.isFinite(opening.radiusZ) && opening.radiusZ > 0 &&
-        cameraPosition?.isVector3;
-      uniforms.watchWristEnabled.value = valid ? 1 : 0;
-      if (!valid) return;
-      object.updateWorldMatrix(true, false);
-      uniforms.watchInverse.value.copy(object.matrixWorld).invert();
-      uniforms.watchLocalCamera.value.copy(cameraPosition).applyMatrix4(uniforms.watchInverse.value);
-      uniforms.watchWristCenter.value.set(opening.center[0], opening.center[2]);
-      uniforms.watchWristRadii.value.set(opening.radiusX, opening.radiusZ);
     },
     dispose() { texture.dispose(); },
   };

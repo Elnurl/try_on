@@ -55,14 +55,13 @@ registerHooks({
   },
 });
 const { createWatchTryOn, isMobileTryOnDevice } = await import("../app/static/watch-vto/watch-engine.js");
-const { createWatchTryOn: createMobileV32 } = await import("../app/static/watch-vto/mobile-v32/watch-engine.js");
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} ≠ ${b}`);
 const deferred = () => {
   let resolve, reject;
   const promise = new Promise((a, b) => { resolve = a; reject = b; });
   return { promise, resolve, reject };
 };
-async function setup({ mobile = false, deviceRatio = 1, createEngine = createWatchTryOn } = {}) {
+async function setup({ mobile = false, deviceRatio = 1 } = {}) {
   const state = {
     detections: [makeHand()], calls: 0, closed: 0, stopped: 0,
     videos: [], tracks: [], statuses: [], fail: false,
@@ -114,7 +113,7 @@ async function setup({ mobile = false, deviceRatio = 1, createEngine = createWat
   const canvas = Object.assign(new EventTarget(), { clientWidth: 640, clientHeight: 480 });
   state.canvas = canvas;
   canvas.addEventListener("watch-status", (event) => state.statuses.push(event.detail));
-  state.engine = await createEngine(canvas);
+  state.engine = await createWatchTryOn(canvas);
   state.tick = (time, freshVideo = true) => {
     if (freshVideo) state.videos.forEach((v) => { v.currentTime += 1 / 30; });
     const next = state.next;
@@ -139,58 +138,6 @@ test("phone selection never uses desktop window size, pixel ratio or Windows tou
     { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X)", platform: "MacIntel", maxTouchPoints: 0 },
     { userAgent: "Mozilla/5.0 (X11; Linux x86_64)", userAgentData: { mobile: false } },
   ]) assert.equal(isMobileTryOnDevice(device), false, JSON.stringify(device));
-});
-
-test("v32.3 applies 3D wrist-volume occlusion across all mobile rotations and clears it in preview", async () => {
-  for (const [facingMode, turn] of [
-    ["environment", 0], ["environment", Math.PI / 2],
-    ["environment", Math.PI], ["user", Math.PI],
-  ]) {
-    const s = await setup({ mobile: true, createEngine: createMobileV32 });
-    try {
-      await s.engine.setModel(makeBraceletGlb());
-      s.tick(1000, false);
-      const mesh = s.watch().children.find((n) => n.type === "Group").children[0].children[0];
-      const shader = { uniforms: {}, vertexShader: "#include <common>\n#include <project_vertex>",
-        fragmentShader: "#include <common>\n#include <alphatest_fragment>" };
-      mesh.material.onBeforeCompile(shader);
-      await s.engine.startCamera({ facingMode });
-      s.detections = [makeHand(turn)];
-      s.tick(2000);
-      assert.equal(shader.uniforms.watchWristEnabled.value, 1, `${facingMode}, turn ${turn}`);
-      assert.equal(shader.uniforms.watchBandEnabled.value, 0);
-      if (facingMode === "environment") assert.equal(shader.uniforms.watchSkinEnabled.value, 0);
-      assert.match(shader.fragmentShader, /acrossCam < silhouette\) discard/);
-      s.engine.stopCamera();
-      assert.equal(shader.uniforms.watchWristEnabled.value, 0);
-    } finally { s.engine.dispose(); }
-  }
-});
-
-test("v32.3 prevents edge-on size collapse and diagonal forearm-axis drift on mobile", async () => {
-  for (const facingMode of ["environment", "user"]) {
-    const s = await setup({ mobile: true, createEngine: createMobileV32 });
-    try {
-      await s.engine.setModel(makeBraceletGlb());
-      await s.engine.startCamera({ facingMode });
-      for (let i = 0; i < 10; i++) s.tick(2000 + i * 100);
-      const startScale = s.watch().scale.y;
-      const startUp = s.watch().up.clone().set(0, 1, 0).applyQuaternion(s.watch().quaternion);
-      const turned = makeHand(70 * Math.PI / 180);
-      for (const i of [5, 17]) {
-        turned.landmarks[i].y = .6 + (turned.landmarks[i].y - .6) * .52;
-      }
-      // Simulate radial knuckle arch tilting 0->9 sideways during a wrist turn.
-      turned.landmarks[9].x += 0.08;
-      s.detections = [turned];
-      for (let i = 0; i < 20; i++) s.tick(3000 + i * 100);
-      assert.equal(s.watch().visible, true);
-      const ratio = s.watch().scale.y / startScale;
-      assert.ok(ratio > 0.8 && ratio < 1.2, `${facingMode}: ${ratio}`);
-      const endUp = s.watch().up.clone().set(0, 1, 0).applyQuaternion(s.watch().quaternion);
-      assert.ok(startUp.dot(endUp) > 0.94, `${facingMode} axis dot: ${startUp.dot(endUp)}`);
-    } finally { s.engine.dispose(); }
-  }
 });
 
 test("legacy and prepared GLBs load through the real loader with normalized transforms", async () => {
