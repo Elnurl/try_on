@@ -1,0 +1,185 @@
+import { createArmTracker } from "../arm-tracker.js?v=24";
+import { bodySkinIndex, closeSegmentation, copySkinMask } from "../skin-mask.js?v=26";
+import { measureWristMask, wristRegion } from "./measurement.js?v=1";
+
+const $ = (id) => document.getElementById(id);
+const video = $("source"), view = $("view"), status = $("status"), metrics = $("metrics");
+const context = view.getContext("2d", { alpha: false });
+const makeCanvas = () => document.createElement("canvas");
+const roi = makeCanvas(), overlay = makeCanvas();
+// The model sees a fixed square cut from the same full frame we display.
+roi.width = roi.height = 256;
+const crop = roi.getContext("2d", { alpha: false });
+const paint = overlay.getContext("2d");
+let models, stream, clipUrl, generation = 0, loop = 0, lastTimestamp = -1;
+
+async function loadModels() {
+  const mp = await import("/static/vendor/mediapipe/vision_bundle.mjs");
+  const files = await mp.FilesetResolver.forVisionTasks("/static/vendor/mediapipe/wasm");
+  const create = (task, asset, options) => {
+    const build = (delegate) => task.createFromOptions(files, {
+      canvas: makeCanvas(), baseOptions: { modelAssetPath: `/static/vendor/mediapipe/${asset}`, delegate },
+      runningMode: "VIDEO", ...options,
+    });
+    return build("GPU").catch(() => build("CPU"));
+  };
+  const hand = await create(mp.HandLandmarker, "hand_landmarker.task", { numHands: 1 });
+  try {
+    const segmenter = await create(mp.ImageSegmenter, "selfie_multiclass_256x256.tflite", {
+      outputCategoryMask: true, outputConfidenceMasks: false,
+    });
+    return { hand, segmenter, skinIndex: bodySkinIndex(segmenter.getLabels()) };
+  } catch (error) {
+    hand.close();
+    throw error;
+  }
+}
+
+function stop() {
+  generation++;
+  cancelAnimationFrame(loop);
+  stream?.getTracks().forEach((track) => track.stop());
+  stream = null;
+  video.pause();
+  video.srcObject = null;
+  video.removeAttribute("src");
+  video.load();
+  if (clipUrl) URL.revokeObjectURL(clipUrl);
+  clipUrl = null;
+  if (view.width && view.height) context.fillRect(0, 0, view.width, view.height);
+  $("stop").disabled = true;
+  metrics.textContent = "";
+  status.textContent = "Kamera və ya video seç.";
+}
+
+async function start(file) {
+  stop();
+  const run = generation;
+  $("stop").disabled = false;
+  status.textContent = "Kamera və izləmə hazırlanır…";
+  try {
+    if (file) {
+      clipUrl = URL.createObjectURL(file);
+      video.src = clipUrl;
+      video.loop = true;
+    } else {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error("Kamera üçün HTTPS və ya localhost lazımdır.");
+      const input = await navigator.mediaDevices.getUserMedia({
+        audio: false, video: { facingMode: { exact: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      });
+      if (run !== generation) {
+        input.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      stream = input;
+      video.srcObject = stream;
+    }
+    await video.play();
+    if (run !== generation) return;
+    models ??= loadModels().catch((error) => { models = null; throw error; });
+    const tracker = await models;
+    if (run !== generation) return;
+    begin(run, tracker);
+  } catch (error) {
+    if (run !== generation) return;
+    stop();
+    status.textContent = `Sınaq açıla bilmədi: ${error.message}`;
+  }
+}
+
+let armModel;
+function begin(run, { hand, segmenter, skinIndex }) {
+  let arm, armStarting = false, armFailed = false, forearm, lastPose = -Infinity;
+  let videoTime = -1, lastReport = -Infinity, samples = 0, startedAt;
+  function tick(now) {
+    if (run !== generation) return;
+    loop = requestAnimationFrame(tick);
+    if (video.readyState < 2 || videoTime === video.currentTime) return;
+    videoTime = video.currentTime;
+    try {
+      const { videoWidth: w, videoHeight: h } = video;
+      if (view.width !== w || view.height !== h) { view.width = w; view.height = h; }
+      context.drawImage(video, 0, 0, w, h);
+      const timestamp = lastTimestamp = Math.max(now, lastTimestamp + 1);
+      const landmarks = hand.detectForVideo(view, timestamp).landmarks[0];
+      if ($("pose").checked && !armStarting) {
+        armStarting = true;
+        armModel ??= createArmTracker().catch((error) => { armModel = null; throw error; });
+        armModel.then((tracker) => { arm = tracker; }).catch(() => { armFailed = true; });
+      }
+      if (!landmarks || !$("pose").checked) forearm = null;
+      if (landmarks && $("pose").checked && arm && !armFailed && timestamp - lastPose >= 165) {
+        lastPose = timestamp;
+        try { forearm = arm.detectForearm(view, timestamp, landmarks[0]); }
+        catch { forearm = null; armFailed = true; }
+      }
+      const region = wristRegion(landmarks, w, h, forearm);
+      let fit = null;
+      if (region) {
+        const { x, y, size } = region;
+        crop.drawImage(view, x, y, size, size, 0, 0, roi.width, roi.height);
+        const result = segmenter.segmentForVideo(roi, timestamp);
+        try {
+          const mask = copySkinMask(result, skinIndex);
+          fit = measureWristMask(mask, region);
+          if (mask && $("mask").checked) drawMask(mask, region);
+        } finally { closeSegmentation(result); }
+        if (fit) {
+          const [x, y] = fit.center, [ax, ay] = fit.along, r = fit.width / 2;
+          context.strokeStyle = "#ffde67";
+          context.lineWidth = Math.max(2, Math.min(w, h) / 160);
+          context.beginPath();
+          context.moveTo(x + ay * r, y - ax * r);
+          context.lineTo(x - ay * r, y + ax * r);
+          context.stroke();
+        }
+      }
+      if (forearm) {
+        context.fillStyle = "#6ccaff";
+        context.beginPath();
+        context.arc(forearm.elbow.x * w, forearm.elbow.y * h, Math.max(4, Math.min(w, h) / 100), 0, 2 * Math.PI);
+        context.fill();
+      }
+      startedAt ??= now;
+      samples++;
+      if (now - lastReport >= 350) {
+        const fps = now > startedAt ? ` · işlənən kadr/s: ${(samples * 1000 / (now - startedAt)).toFixed(1)}` : "";
+        status.textContent = !region ? "Əl tapılmadı." : fit ? "Biləyin iki kənarı ölçüldü." : "İki etibarlı kənar tapılmadı.";
+        const pose = !$("pose").checked ? "bağlıdır" : armFailed ? "açılmadı" :
+          !arm ? "yüklənir" : forearm ? "dirsək tapıldı" : "dirsək tapılmadı";
+        metrics.textContent = `${fit ? `${fit.width.toFixed(1)} px` : "En: —"} · Pose: ${pose}${fps}`;
+        lastReport = startedAt = now;
+        samples = 0;
+      }
+    } catch (error) {
+      stop();
+      status.textContent = `İzləmə dayandı: ${error.message}`;
+    }
+  }
+  loop = requestAnimationFrame(tick);
+}
+
+let image;
+function drawMask(mask, { x, y, size }) {
+  if (overlay.width !== mask.width || overlay.height !== mask.height || !image) {
+    overlay.width = mask.width;
+    overlay.height = mask.height;
+    image = paint.createImageData(mask.width, mask.height);
+  }
+  for (let i = 0; i < mask.data.length; i++) {
+    image.data[i * 4 + 1] = 238;
+    image.data[i * 4 + 2] = 156;
+    image.data[i * 4 + 3] = mask.data[i] >= 128 ? 105 : 0;
+  }
+  paint.putImageData(image, 0, 0);
+  context.drawImage(overlay, x, y, size, size);
+}
+
+$("camera").addEventListener("click", () => start());
+$("stop").addEventListener("click", stop);
+$("clip").addEventListener("change", (event) => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  if (file) start(file);
+});
+window.addEventListener("pagehide", stop);

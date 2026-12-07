@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="az">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mobil bilək konturu · Sınaq</title>
+  <style>
+    :root { color-scheme: dark; font: 16px system-ui, sans-serif; }
+    body { max-width: 46rem; margin: auto; padding: 1rem; background: #101721; color: #eef4fa; }
+    h1 { font-size: 1.4rem; }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+    button, input { font: inherit; max-width: 100%; }
+    button { padding: .6rem; }
+    label { display: block; margin-block: .6rem; }
+    canvas { display: block; width: auto; max-width: 100%; max-height: 65svh; margin: .75rem auto;
+      background: #202b39; border-radius: .5rem; }
+    #metrics { color: #bad1e2; min-height: 1.5em; font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+  <h1>Mobil bilək konturu</h1>
+  <p>Saat modeli hələ göstərilmir. Əlini açıq saxla, biləyini yavaş çevir.
+    Yaşıl sahə modelin seçdiyi dəridir, sarı xətt isə biləyin həmin kadrda görünən enidir.</p>
+  <div class="controls">
+    <button id="camera" type="button">Arxa kameranı aç</button>
+    <button id="stop" type="button" disabled>Dayandır</button>
+  </div>
+  <label>Xam videonu sına (yalnız bu cihazda) <input id="clip" type="file" accept="video/*"></label>
+  <label><input id="mask" type="checkbox" checked> Maskanı göstər</label>
+  <label><input id="pose" type="checkbox" checked> Dirsək görünəndə Pose istifadə et</label>
+  <p id="status" role="status">Kamera və ya video seç.</p>
+  <video id="source" playsinline muted hidden></video>
+  <canvas id="view" aria-label="Bilək konturu və ölçü xətti"></canvas>
+  <p id="metrics"></p>
+  <script type="module" src="./lab.js?v=1"></script>
+</body>
+</html>
