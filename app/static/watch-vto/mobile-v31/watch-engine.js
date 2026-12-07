@@ -2,19 +2,19 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { createHandTracker } from "./hand-tracker.js?v=31.5";
+import { createHandTracker } from "./hand-tracker.js?v=31.7";
 import { createArmTracker } from "../arm-tracker.js?v=24";
 import { coverTransform, estimateWrist, createAnatomyCalibration } from "../wrist-math.js?v=28";
 import { DEFAULT_PROFILE, inspectGlb, validateProfile } from "../model-profile.js?v=23";
 import { detectBraceletOpening, inferWatchAlignment } from "./bracelet-fit.js?v=31";
-import { createSkinOcclusion } from "./skin-occlusion.js?v=31.6";
+import { createSkinOcclusion } from "./skin-occlusion.js?v=31.7";
 import { fitObservedForearm } from "../contour-fit.js?v=30";
 import { createPoseFilter } from "../pose-filter.js?v=24";
 import { createGpuTimer } from "../gpu-timer.js?v=29";
 import { repairForearmMask } from "../forearm-mask.js?v=30";
 import { rollStableScale } from "./roll-scale.js?v=31.2";
 import { seedScaleFromMask } from "./mask-scale.js?v=31.3";
-import { seatPastWrist } from "./seat-pose.js?v=31.5";
+import { seatPastWrist } from "./seat-pose.js?v=31.7";
 
 function disposeObject(object) {
   const geometries = new Set(), materials = new Set(), textures = new Set();
@@ -527,7 +527,8 @@ export async function createWatchTryOn(canvas) {
         const anatomy = track.anatomy.update(hand);
         const continuity = { ...track.continuity };
         const view = { crop: crop(), mirror, ...planeSize(), depthRatio: profile.wristDepthRatio,
-          previousPose: track.forearm && timestamp - track.forearm.timestamp <= 300 ? track.forearm.pose : null };
+          // Keep the last observed forearm axis longer for edge-on turns.
+          previousPose: track.forearm && timestamp - track.forearm.timestamp <= 900 ? track.forearm.pose : null };
         pose = estimateWrist(hand, forearm, { ...view, anatomy, continuity });
         pose = rollStableScale(pose, hand.landmarks, view, track);
         const seeded = skin ? seedScaleFromMask(pose, skin, view) : pose;

@@ -11,10 +11,10 @@ const base = {
 test("a watch that slid toward the fingers is pulled back past the crease", () => {
   const seated = seatPastWrist({ ...base, position: [0, 12, 0] });
   assert.ok(seated.position[1] <= 0);
-  assert.ok(seated.position[1] >= -50 * 0.42 * 1.35);
+  assert.ok(seated.position[1] >= -50 * 0.42 * 1.2);
 });
 
-test("a watch already toward the elbow is left alone", () => {
-  const raw = { ...base, position: [0, -18, 0] };
+test("a watch near the anatomical seat is left alone", () => {
+  const raw = { ...base, position: [0, -21, 0] };
   assert.equal(seatPastWrist(raw), raw);
 });
