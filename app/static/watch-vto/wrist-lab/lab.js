@@ -1,6 +1,8 @@
 import { createArmTracker } from "../arm-tracker.js?v=24";
 import { bodySkinIndex, closeSegmentation, copySkinMask } from "../skin-mask.js?v=26";
 import { measureWristMask, wristRegion } from "./measurement.js?v=1";
+import { estimateWrist } from "../wrist-math.js?v=28";
+import { resultHands } from "../vision-pipeline.js?v=29";
 
 const $ = (id) => document.getElementById(id);
 const video = $("source"), view = $("view"), status = $("status"), metrics = $("metrics");
@@ -12,6 +14,7 @@ roi.width = roi.height = 256;
 const crop = roi.getContext("2d", { alpha: false });
 const paint = overlay.getContext("2d");
 let models, stream, clipUrl, generation = 0, loop = 0, lastTimestamp = -1;
+let watchOverlay, watchLoad = 0, watchSetup = null;
 
 async function loadModels() {
   const mp = await import("/static/vendor/mediapipe/vision_bundle.mjs");
@@ -47,6 +50,7 @@ function stop() {
   if (clipUrl) URL.revokeObjectURL(clipUrl);
   clipUrl = null;
   if (view.width && view.height) context.fillRect(0, 0, view.width, view.height);
+  watchOverlay?.clear();
   $("stop").disabled = true;
   metrics.textContent = "";
   status.textContent = "Kamera və ya video seç.";
@@ -91,6 +95,7 @@ let armModel;
 function begin(run, { hand, segmenter, skinIndex }) {
   let arm, armStarting = false, armFailed = false, forearm, lastPose = -Infinity;
   let videoTime = -1, lastReport = -Infinity, samples = 0, startedAt;
+  const continuityByHand = new Map();
   function tick(now) {
     if (run !== generation) return;
     loop = requestAnimationFrame(tick);
@@ -101,7 +106,8 @@ function begin(run, { hand, segmenter, skinIndex }) {
       if (view.width !== w || view.height !== h) { view.width = w; view.height = h; }
       context.drawImage(video, 0, 0, w, h);
       const timestamp = lastTimestamp = Math.max(now, lastTimestamp + 1);
-      const landmarks = hand.detectForVideo(view, timestamp).landmarks[0];
+      const trackedHand = resultHands(hand.detectForVideo(view, timestamp))[0];
+      const landmarks = trackedHand?.landmarks;
       if ($("pose").checked && !armStarting) {
         armStarting = true;
         armModel ??= createArmTracker().catch((error) => { armModel = null; throw error; });
@@ -113,18 +119,19 @@ function begin(run, { hand, segmenter, skinIndex }) {
         try { forearm = arm.detectForearm(view, timestamp, landmarks[0]); }
         catch { forearm = null; armFailed = true; }
       }
-      const region = wristRegion(landmarks, w, h, forearm);
-      let fit = null;
+      const currentForearm = $("pose").checked && timestamp - lastPose < 220 ? forearm : null;
+      const region = wristRegion(landmarks, w, h, currentForearm);
+      let fit = null, mask = null;
       if (region) {
         const { x, y, size } = region;
         crop.drawImage(view, x, y, size, size, 0, 0, roi.width, roi.height);
         const result = segmenter.segmentForVideo(roi, timestamp);
         try {
-          const mask = copySkinMask(result, skinIndex);
+          mask = copySkinMask(result, skinIndex);
           fit = measureWristMask(mask, region);
           if (mask && $("mask").checked) drawMask(mask, region);
         } finally { closeSegmentation(result); }
-        if (fit) {
+        if (fit && $("mask").checked) {
           const [x, y] = fit.center, [ax, ay] = fit.along, r = fit.width / 2;
           context.strokeStyle = "#ffde67";
           context.lineWidth = Math.max(2, Math.min(w, h) / 160);
@@ -134,20 +141,39 @@ function begin(run, { hand, segmenter, skinIndex }) {
           context.stroke();
         }
       }
-      if (forearm) {
+      if (currentForearm && $("mask").checked) {
         context.fillStyle = "#6ccaff";
         context.beginPath();
-        context.arc(forearm.elbow.x * w, forearm.elbow.y * h, Math.max(4, Math.min(w, h) / 100), 0, 2 * Math.PI);
+        context.arc(currentForearm.elbow.x * w, currentForearm.elbow.y * h, Math.max(4, Math.min(w, h) / 100), 0, 2 * Math.PI);
         context.fill();
       }
+      let watchVisible = false;
+      const wristMm = $("wristWidth").valueAsNumber, modelWidth = $("modelWidth").valueAsNumber;
+      const offsetInput = $("offset").valueAsNumber;
+      const offset = Number.isFinite(offsetInput) ? Math.min(60, Math.max(-60, offsetInput)) : 0;
+      const calibrated = wristMm >= 25 && wristMm <= 120 && modelWidth >= 1 && modelWidth <= 200;
+      if (watchSetup && calibrated && fit) {
+        const key = trackedHand.handedness;
+        if (!continuityByHand.has(key)) continuityByHand.set(key, {});
+        const depthRatio = $("depth").valueAsNumber / 100;
+        const pose = estimateWrist(trackedHand, currentForearm, {
+          crop: { x: 1, y: 1 }, planeW: w, planeH: h, continuity: continuityByHand.get(key),
+        });
+        watchVisible = watchOverlay.draw({
+          fit, basis: pose?.basis, wristMm, depthRatio, modelWidth, offset,
+          mask, region, hideBack: $("occlusion").checked, width: w, height: h,
+        });
+      } else watchOverlay?.clear();
       startedAt ??= now;
       samples++;
       if (now - lastReport >= 350) {
         const fps = now > startedAt ? ` · işlənən kadr/s: ${(samples * 1000 / (now - startedAt)).toFixed(1)}` : "";
         status.textContent = !region ? "Əl tapılmadı." : fit ? "Biləyin iki kənarı ölçüldü." : "İki etibarlı kənar tapılmadı.";
         const pose = !$("pose").checked ? "bağlıdır" : armFailed ? "açılmadı" :
-          !arm ? "yüklənir" : forearm ? "dirsək tapıldı" : "dirsək tapılmadı";
-        metrics.textContent = `${fit ? `${fit.width.toFixed(1)} px` : "En: —"} · Pose: ${pose}${fps}`;
+          !arm ? "yüklənir" : currentForearm ? "dirsək tapıldı" : "dirsək tapılmadı";
+        const watch = !watchSetup ? "" : watchVisible ? " · Saat: görünür" :
+          calibrated ? " · Saat: kontur və istiqamət gözlənilir" : " · Saat: bilək və model enini daxil et";
+        metrics.textContent = `${fit ? `${fit.width.toFixed(1)} px` : "En: —"} · Pose: ${pose}${watch}${fps}`;
         lastReport = startedAt = now;
         samples = 0;
       }
@@ -181,5 +207,30 @@ $("clip").addEventListener("change", (event) => {
   const file = event.target.files[0];
   event.target.value = "";
   if (file) start(file);
+});
+$("glb").addEventListener("change", async (event) => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  if (!file) return;
+  const run = ++watchLoad;
+  const message = $("modelStatus");
+  watchSetup = null;
+  watchOverlay?.clear();
+  message.textContent = "Saat modeli hazırlanır…";
+  try {
+    const { createWatchOverlay } = await import("./watch-overlay.js?v=2");
+    if (run !== watchLoad) return;
+    watchOverlay ??= createWatchOverlay($("watchView"), view);
+    const setup = await watchOverlay.load(file);
+    if (run !== watchLoad || !setup) return;
+    $("modelWidth").value = setup.modelWidth;
+    $("depth").value = Math.round(setup.depthRatio * 100);
+    $("offset").value = setup.offset;
+    watchSetup = setup;
+    message.textContent = setup.opening ? "Model hazır. Bilək enini yaz və kameranı aç." :
+      "Model hazırdır, amma kəmər dəliyinin mərkəzi tapılmadı; modelin həndəsi mərkəzi əsas götürülür.";
+  } catch (error) {
+    if (run === watchLoad) message.textContent = `Saat modeli açıla bilmədi: ${error.message}`;
+  }
 });
 window.addEventListener("pagehide", stop);

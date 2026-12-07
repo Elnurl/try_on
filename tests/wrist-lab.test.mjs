@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { measureWristMask, wristRegion } from "../app/static/watch-vto/wrist-lab/measurement.js";
+import { wristPlacement } from "../app/static/watch-vto/wrist-lab/placement.js";
 
 function hand(width, height, x = 340, y = 160) {
   const landmarks = [];
@@ -59,4 +60,24 @@ test("Pose can orient the crop but a wrist from the other arm is ignored", () =>
     wrist: norm(70, 220), elbow: norm(40, 300),
   }).along, [0, -1]);
   assert.equal(wristRegion([], 360, 640), null);
+});
+
+test("the observed ellipse stays the same physical size when rolling edge-on", () => {
+  const front = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+  const edge = { x: [0, 0, -1], y: [0, 1, 0], z: [1, 0, 0] };
+  const along = [0, -1];
+  assert.equal(wristPlacement({ width: 120, along }, front, 60, 0.6).pixelsPerMm, 2);
+  assert.equal(wristPlacement({ width: 72, along }, edge, 60, 0.6).pixelsPerMm, 2);
+  assert.equal(wristPlacement({ width: 72, along }, edge, 48, 0.6).pixelsPerMm, 2.5);
+  assert.equal(wristPlacement({ width: 72, along }, edge, NaN, 0.6), null);
+  assert.equal(wristPlacement(null, front, 60, 0.6), null);
+});
+
+test("contour corrects the screen direction without flattening the arm tilt", () => {
+  const basis = { x: [1, 0, 0], y: [0, 0.8, 0.6], z: [0, -0.6, 0.8] };
+  const pose = wristPlacement({ width: 100, along: [1, 0] }, basis, 50, 0.65);
+  assert.ok(Math.abs(pose.y[0] - 0.8) < 1e-10);
+  assert.ok(Math.abs(pose.y[1]) < 1e-10);
+  assert.equal(pose.y[2], 0.6);
+  assert.equal(pose.pixelsPerMm, 2);
 });
