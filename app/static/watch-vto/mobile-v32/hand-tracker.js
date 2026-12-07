@@ -1,5 +1,6 @@
 import { resultHands } from "../vision-pipeline.js?v=29";
 import { bodySkinIndex, copySkinMask, closeSegmentation, createMaskSource } from "../skin-mask.js?v=26";
+import { createRearHandInput } from "./hand-input.js?v=32.6";
 
 const MODULE = "/static/vendor/mediapipe/vision_bundle.mjs";
 const WASM_BASE = "/static/vendor/mediapipe/wasm";
@@ -31,6 +32,7 @@ function createMobileFrameClient(worker, capture) {
             type: "frame", id, generation: epoch, timestamp, frame,
             useForearm: !!options.useForearm,
             hand: options.hand || "auto",
+            rear: !!options.rear,
             needSkin: options.needSkin !== false,
           }, [frame]);
         } catch (error) {
@@ -101,7 +103,7 @@ function createMobileFrameClient(worker, capture) {
 async function createMobileWorkerTracker() {
   if (typeof Worker === "undefined" || typeof createImageBitmap === "undefined" ||
       typeof OffscreenCanvas === "undefined") throw new Error("Worker video API yoxdur.");
-  const worker = new Worker(new URL("./vision-worker.js?v=32.5", import.meta.url));
+  const worker = new Worker(new URL("./vision-worker.js?v=32.6", import.meta.url));
   const client = createMobileFrameClient(worker, (source) => {
     const w = source.videoWidth || source.width, h = source.videoHeight || source.height;
     const factor = Math.min(1, 640 / Math.max(w, h));
@@ -117,6 +119,7 @@ async function createMobileWorkerTracker() {
 function createMobileInlineTracker(hand, segmenter, skinIndex, warning = "", maskSource = (v) => v) {
   const source = document.createElement("canvas");
   const context = source.getContext("2d", { alpha: false });
+  const handInput = createRearHandInput(document.createElement("canvas"));
   let pending = null, closed = false, lastHandAt = -Infinity;
   let handCount = 1, changingHandCount = null;
   return {
@@ -139,7 +142,7 @@ function createMobileInlineTracker(hand, segmenter, skinIndex, warning = "", mas
       context.drawImage(video, 0, 0, source.width, source.height);
       try {
         const started = performance.now();
-        const hands = resultHands(hand.detectForVideo(source, timestamp));
+        const hands = handInput.restore(resultHands(hand.detectForVideo(handInput.frame(source, options.rear), timestamp)));
         const handMs = performance.now() - started;
         if (hands.length) lastHandAt = timestamp;
         let skin = null;
@@ -161,7 +164,7 @@ function createMobileInlineTracker(hand, segmenter, skinIndex, warning = "", mas
       return true;
     },
     takeFrame() { const result = pending; pending = null; return result; },
-    discardFrames() { pending = null; lastHandAt = -Infinity; },
+    discardFrames() { pending = null; lastHandAt = -Infinity; handInput.reset(); },
     close() {
       if (closed) return;
       closed = true;

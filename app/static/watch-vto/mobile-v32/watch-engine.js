@@ -2,17 +2,18 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { createHandTracker } from "./hand-tracker.js?v=32.5";
+import { createHandTracker } from "./hand-tracker.js?v=32.6";
 import { createArmTracker } from "../arm-tracker.js?v=24";
 import { coverTransform } from "../wrist-math.js?v=28";
 import { estimateMobileWrist, createMobileAnatomy, createForearmState } from "./wrist-pose.js?v=32.5";
 import { DEFAULT_PROFILE, inspectGlb, validateProfile } from "../model-profile.js?v=23";
 import { detectBraceletOpening, inferWatchAlignment } from "./bracelet-fit.js?v=23";
-import { createSkinOcclusion } from "./skin-occlusion.js?v=32.5";
+import { createSkinOcclusion } from "./skin-occlusion.js?v=32.6";
 import { fitObservedForearm } from "../contour-fit.js?v=30";
 import { createPoseFilter } from "./pose-filter.js?v=32.5";
 import { createGpuTimer } from "../gpu-timer.js?v=29";
 import { repairForearmMask } from "../forearm-mask.js?v=30";
+import { createSideFit } from "./side-fit.js?v=32.6";
 
 function disposeObject(object) {
   const geometries = new Set(), materials = new Set(), textures = new Set();
@@ -69,6 +70,7 @@ export async function createWatchTryOn(canvas) {
   watch.add(axes);
   watch.visible = false;
   const skinOcclusion = createSkinOcclusion();
+  const sideFit = createSideFit();
   const poseFilter = createPoseFilter();
   const controls = new OrbitControls(camera, canvas);
   controls.enablePan = false;
@@ -158,6 +160,7 @@ export async function createWatchTryOn(canvas) {
     axes.visible = options.showAxes;
   }
   function configure(value) {
+    sideFit.reset();
     renderDirty = true;
     const next = validateProfile(value);
     if (modelMount) {
@@ -297,6 +300,7 @@ export async function createWatchTryOn(canvas) {
     bgMaterial.needsUpdate = true;
   }
   function stopCamera() {
+    sideFit.reset();
     cameraGeneration++;
     renderDirty = true;
     releaseVideo();
@@ -439,6 +443,7 @@ export async function createWatchTryOn(canvas) {
       if (now - lastSeen > 550) {
         const previous = anatomyByHand.get(selected.handedness);
         previous?.forearmState?.reset();
+        sideFit.reset();
         selected = null;
         hasPose = false;
         poseFilter.reset();
@@ -456,6 +461,11 @@ export async function createWatchTryOn(canvas) {
       return Math.hypot(hand.landmarks[0].x - selected.x, hand.landmarks[0].y - selected.y);
     }
   }
+  function depthFactorFor(opening) {
+    const automatic = profile.wristDepthRatio === DEFAULT_PROFILE.wristDepthRatio;
+    const depth = (automatic ? 0.60 : profile.wristDepthRatio) * opening.radiusX / opening.radiusZ;
+    return automatic ? Math.min(0.85, depth) : depth;
+  }
   function place(pose, now) {
     vx.fromArray(pose.basis.x); vy.fromArray(pose.basis.y); vz.fromArray(pose.basis.z);
     matrix.makeBasis(vx, vy, vz);
@@ -466,11 +476,7 @@ export async function createWatchTryOn(canvas) {
     const wristSize = unitScale * wristMm;
     const fit = profile.autoFit && opening;
     const targetScale = fit ? wristSize / (2 * opening.radiusX * 1.015) : unitScale * profile.modelWidthMm;
-    const effectiveDepth = profile.wristDepthRatio === DEFAULT_PROFILE.wristDepthRatio ? 0.60 : profile.wristDepthRatio;
-    const rawDepthFactor = fit ? effectiveDepth * opening.radiusX / opening.radiusZ : 1;
-    const depthFactor = fit && profile.wristDepthRatio === DEFAULT_PROFILE.wristDepthRatio
-      ? Math.min(0.85, rawDepthFactor)
-      : rawDepthFactor;
+    const depthFactor = fit ? depthFactorFor(opening) : 1;
     const filtered = poseFilter.update({
       position: targetPos.toArray(),
       rotation: targetQuat.toArray(),
@@ -553,6 +559,10 @@ export async function createWatchTryOn(canvas) {
         if (options.requireContour && pose && skin) {
           skin = repairForearmMask(skin, pose, view);
           pose = fitObservedForearm(pose, skin, view);
+        } else if (pose && rearCamera && !mirror && !options.requireContour && profile.autoFit && opening) {
+          // Compare against the actual projected opening, including its depth cap.
+          const depthRatio = opening.radiusZ * depthFactorFor(opening) / opening.radiusX;
+          pose = sideFit.fit(pose, packet?.frame || video, { ...view, depthRatio }, hand.handedness, timestamp);
         }
         if (pose && (!options.requireContour || pose.contour) && place(pose, timestamp)) {
           track.continuity = { ...continuity, x: [...pose.basis.x], z: [...pose.basis.z], normal: [...pose.basis.z], at: timestamp };
@@ -651,7 +661,6 @@ export async function createWatchTryOn(canvas) {
             presentationBitmap = packet.frame;
           } else {
             presentationContext.drawImage(packet.frame, 0, 0);
-            packet.frame.close?.();
           }
           videoTexture.needsUpdate = true;
           updateVideoCrop();
@@ -659,7 +668,12 @@ export async function createWatchTryOn(canvas) {
         if (stale) {
           packet.frame?.close?.();
           setStatus("tracking", "İzləmə hazırlanır… Kamera canlıdır.");
-        } else processFrame(now, packet);
+        } else {
+          try { processFrame(now, packet); }
+          finally {
+            if (packet.frame !== presentationBitmap) packet.frame?.close?.();
+          }
+        }
       }
     }
     if (mode === "live" && hands?.submitFrame && videoTexture !== liveTexture &&
@@ -678,6 +692,7 @@ export async function createWatchTryOn(canvas) {
         if (hands.submitFrame(video, Math.max(now, lastTimestamp + 0.01), {
           useForearm: options.useForearm,
           hand: options.hand,
+          rear: rearCamera,
           needSkin: !rearCamera || options.requireContour,
         })) lastVideoTime = video.currentTime;
       } else {

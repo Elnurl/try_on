@@ -1,6 +1,7 @@
 // Mobile worker: keeps side-turned hands tracked and skips selfie-skin
 // inference on rear camera when geometric wrist occlusion is active.
 let hand, segmenter, copySkinMask, closeSegmentation, resultHands, skinIndex = 2;
+let handInput;
 let warning = "", lastTimestamp = -1;
 let arm = null, armFailed = false, cachedArm = null, lastArmAt = -Infinity;
 let maskSource, lastHandAt = -Infinity, activeGeneration = -1;
@@ -10,11 +11,13 @@ let handCount = 1;
 self.onmessage = async ({ data }) => {
   if (data.type === "init") {
     try {
-      const [mp, skin, pipeline] = await Promise.all([
+      const [mp, skin, pipeline, input] = await Promise.all([
         import("/static/vendor/mediapipe/vision_bundle.mjs"),
         import("../skin-mask.js?v=26"),
         import("../vision-pipeline.js?v=29"),
+        import("./hand-input.js?v=32.6"),
       ]);
+      handInput = input.createRearHandInput(new OffscreenCanvas(1, 1));
       ({ copySkinMask, closeSegmentation } = skin);
       ({ resultHands } = pipeline);
       maskSource = skin.createMaskSource(new OffscreenCanvas(1, 1));
@@ -58,6 +61,7 @@ self.onmessage = async ({ data }) => {
     activeGeneration = generation;
     lastHandAt = -Infinity;
     cachedArm = null;
+    handInput.reset();
   }
   const timestamp = Math.max(data.timestamp, lastTimestamp + 1);
   lastTimestamp = timestamp;
@@ -68,7 +72,7 @@ self.onmessage = async ({ data }) => {
       await hand.setOptions({ numHands: requiredHands });
       handCount = requiredHands;
     }
-    const hands = resultHands(hand.detectForVideo(frame, timestamp));
+    const hands = handInput.restore(resultHands(hand.detectForVideo(handInput.frame(frame, data.rear), timestamp)));
     const handMs = performance.now() - started;
     if (hands.length) lastHandAt = timestamp;
     if (data.useForearm && hands.length && !armFailed && timestamp - lastArmAt >= 125) {

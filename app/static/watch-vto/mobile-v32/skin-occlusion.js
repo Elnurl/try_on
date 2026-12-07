@@ -66,8 +66,8 @@ if (watchWristEnabled > 0.5) {
     // before tucking behind the wrist (0.93). Only widen to 1.18 when viewing
     // from the palmar underside (dir.y < -0.35) so side-profile views never
     // slice off the back half of the watch bezel sitting on top of the wrist.
-    float palmarView = smoothstep(-0.35, -0.75, dir.y);
-    float silhouette = mix(0.93, 1.18, palmarView * smoothstep(-0.30, -0.68, alongCam));
+    float palmarView = 1.0 - smoothstep(-0.75, -0.35, dir.y);
+    float silhouette = mix(0.93, 1.18, palmarView * (1.0 - smoothstep(-0.68, -0.30, alongCam)));
     if (alongCam < -0.05 && acrossCam < silhouette) discard;
   }
 }
@@ -82,7 +82,7 @@ if (watchSkinEnabled > 0.5) {
 }
 #include <alphatest_fragment>`);
         };
-        material.customProgramCacheKey = function () { return key.call(this) + "|watch-mobile-wrist-v32-5"; };
+        material.customProgramCacheKey = function () { return key.call(this) + "|watch-mobile-wrist-v32-6"; };
         material.needsUpdate = true;
       }
     });
