@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { measureWristMask, wristRegion } from "../app/static/watch-vto/wrist-lab/measurement.js";
 import { wristPlacement } from "../app/static/watch-vto/wrist-lab/placement.js";
+import { promptComponent, segmentWrist, wristPrompt } from "../app/static/watch-vto/wrist-lab/foreground.js";
 
 function hand(width, height, x = 340, y = 160) {
   const landmarks = [];
@@ -80,4 +81,32 @@ test("contour corrects the screen direction without flattening the arm tilt", ()
   assert.ok(Math.abs(pose.y[1]) < 1e-10);
   assert.equal(pose.y[2], 0.6);
   assert.equal(pose.pixelsPerMm, 2);
+});
+
+test("the object prompt is crop-relative and a clipped watch seat is rejected", () => {
+  const region = { x: 25, y: 75, size: 100, center: [50, 125] };
+  assert.deepEqual(wristPrompt(region), { x: 0.25, y: 0.5 });
+  assert.equal(wristPrompt({ ...region, center: [124, 175] }), null);
+});
+
+test("only foreground connected to the watch seat contributes to its mask", () => {
+  const categories = Uint8Array.of(
+    0, 1, 0, 1,
+    0, 1, 0, 1,
+    1, 1, 0, 1,
+  );
+  const mask = promptComponent(categories, 4, 3, { x: 0.3, y: 0.5 });
+  assert.deepEqual([...mask.data], [0, 255, 0, 0, 0, 255, 0, 0, 255, 255, 0, 0]);
+  assert.equal(promptComponent(categories, 4, 3, { x: 0.6, y: 0.5 }), null);
+});
+
+test("prompted model output is copied before the MediaPipe callback returns", () => {
+  const pixels = Uint8Array.of(0, 1, 0, 1, 0, 1, 0, 1, 0);
+  const model = { segment(_frame, roi, callback) {
+    assert.deepEqual(roi, { keypoint: { x: 0.5, y: 0.25 } });
+    callback({ categoryMask: { width: 3, height: 3, getAsUint8Array: () => pixels } });
+    pixels.fill(0);
+  } };
+  assert.deepEqual([...segmentWrist(model, {}, { x: 0, y: 0, size: 100, center: [50, 25] }).data],
+    [0, 255, 0, 0, 0, 0, 0, 0, 0]);
 });

@@ -3,6 +3,7 @@ import { bodySkinIndex, closeSegmentation, copySkinMask } from "../skin-mask.js?
 import { measureWristMask, wristRegion } from "./measurement.js?v=1";
 import { estimateWrist } from "../wrist-math.js?v=28";
 import { resultHands } from "../vision-pipeline.js?v=29";
+import { segmentWrist } from "./foreground.js?v=3";
 
 const $ = (id) => document.getElementById(id);
 const video = $("source"), view = $("view"), status = $("status"), metrics = $("metrics");
@@ -19,23 +20,36 @@ let watchOverlay, watchLoad = 0, watchSetup = null;
 async function loadModels() {
   const mp = await import("/static/vendor/mediapipe/vision_bundle.mjs");
   const files = await mp.FilesetResolver.forVisionTasks("/static/vendor/mediapipe/wasm");
-  const create = (task, asset, options) => {
+  const create = (task, modelAssetPath, options) => {
     const build = (delegate) => task.createFromOptions(files, {
-      canvas: makeCanvas(), baseOptions: { modelAssetPath: `/static/vendor/mediapipe/${asset}`, delegate },
-      runningMode: "VIDEO", ...options,
+      canvas: makeCanvas(), baseOptions: { modelAssetPath, delegate }, ...options,
     });
     return build("GPU").catch(() => build("CPU"));
   };
-  const hand = await create(mp.HandLandmarker, "hand_landmarker.task", { numHands: 1 });
-  try {
-    const segmenter = await create(mp.ImageSegmenter, "selfie_multiclass_256x256.tflite", {
-      outputCategoryMask: true, outputConfidenceMasks: false,
-    });
-    return { hand, segmenter, skinIndex: bodySkinIndex(segmenter.getLabels()) };
-  } catch (error) {
-    hand.close();
-    throw error;
+  const vendor = "/static/vendor/mediapipe/";
+  const hand = await create(mp.HandLandmarker, `${vendor}hand_landmarker.task`, { runningMode: "VIDEO", numHands: 1 });
+  const masks = new Map();
+  function getMasker(mode) {
+    if (!masks.has(mode)) masks.set(mode, (async () => {
+      const options = { outputCategoryMask: true, outputConfidenceMasks: false };
+      if (mode === "skin") {
+        const segmenter = await create(mp.ImageSegmenter, `${vendor}selfie_multiclass_256x256.tflite`,
+          { ...options, runningMode: "VIDEO" });
+        const index = bodySkinIndex(segmenter.getLabels());
+        return (frame, region, timestamp) => {
+          const result = segmenter.segmentForVideo(frame, timestamp);
+          try { return copySkinMask(result, index); } finally { closeSegmentation(result); }
+        };
+      }
+      const build = (path) => create(mp.InteractiveSegmenter, path, options);
+      const segmenter = await build(`${vendor}magic_touch.tflite`).catch(() => build(
+        "https://storage.googleapis.com/mediapipe-models/interactive_segmenter/magic_touch/float32/1/magic_touch.tflite",
+      ));
+      return (frame, region) => segmentWrist(segmenter, frame, region);
+    })().catch((error) => { masks.delete(mode); throw error; }));
+    return masks.get(mode);
   }
+  return { hand, getMasker };
 }
 
 function stop() {
@@ -92,16 +106,29 @@ async function start(file) {
 }
 
 let armModel;
-function begin(run, { hand, segmenter, skinIndex }) {
+function begin(run, { hand, getMasker }) {
   let arm, armStarting = false, armFailed = false, forearm, lastPose = -Infinity;
   let videoTime = -1, lastReport = -Infinity, samples = 0, startedAt;
   const continuityByHand = new Map();
+  let maskMode, masker, maskFailure;
+  const syncMasker = () => {
+    const mode = $("maskMode").value;
+    if (mode === maskMode) return;
+    maskMode = mode;
+    masker = maskFailure = null;
+    getMasker(mode).then((loaded) => {
+      if (maskMode === mode) masker = loaded;
+    }).catch((error) => {
+      if (maskMode === mode) maskFailure = error;
+    });
+  };
   function tick(now) {
     if (run !== generation) return;
     loop = requestAnimationFrame(tick);
     if (video.readyState < 2 || videoTime === video.currentTime) return;
     videoTime = video.currentTime;
     try {
+      syncMasker();
       const { videoWidth: w, videoHeight: h } = video;
       if (view.width !== w || view.height !== h) { view.width = w; view.height = h; }
       context.drawImage(video, 0, 0, w, h);
@@ -122,15 +149,13 @@ function begin(run, { hand, segmenter, skinIndex }) {
       const currentForearm = $("pose").checked && timestamp - lastPose < 220 ? forearm : null;
       const region = wristRegion(landmarks, w, h, currentForearm);
       let fit = null, mask = null;
-      if (region) {
+      if (region && masker && !maskFailure) {
         const { x, y, size } = region;
         crop.drawImage(view, x, y, size, size, 0, 0, roi.width, roi.height);
-        const result = segmenter.segmentForVideo(roi, timestamp);
-        try {
-          mask = copySkinMask(result, skinIndex);
-          fit = measureWristMask(mask, region);
-          if (mask && $("mask").checked) drawMask(mask, region);
-        } finally { closeSegmentation(result); }
+        try { mask = masker(roi, region, timestamp); }
+        catch (error) { maskFailure = error; }
+        fit = measureWristMask(mask, region);
+        if (mask && $("mask").checked) drawMask(mask, region);
         if (fit && $("mask").checked) {
           const [x, y] = fit.center, [ax, ay] = fit.along, r = fit.width / 2;
           context.strokeStyle = "#ffde67";
@@ -168,12 +193,14 @@ function begin(run, { hand, segmenter, skinIndex }) {
       samples++;
       if (now - lastReport >= 350) {
         const fps = now > startedAt ? ` · işlənən kadr/s: ${(samples * 1000 / (now - startedAt)).toFixed(1)}` : "";
-        status.textContent = !region ? "Əl tapılmadı." : fit ? "Biləyin iki kənarı ölçüldü." : "İki etibarlı kənar tapılmadı.";
+        status.textContent = maskFailure ? `Maska işləmədi: ${maskFailure.message || maskFailure}` :
+          !masker ? "Maska modeli yüklənir…" : !region ? "Əl tapılmadı." :
+          fit ? "Biləyin iki kənarı ölçüldü." : !mask ? "Bilək maskası boşdur." : "İki etibarlı kənar tapılmadı.";
         const pose = !$("pose").checked ? "bağlıdır" : armFailed ? "açılmadı" :
           !arm ? "yüklənir" : currentForearm ? "dirsək tapıldı" : "dirsək tapılmadı";
         const watch = !watchSetup ? "" : watchVisible ? " · Saat: görünür" :
           calibrated ? " · Saat: kontur və istiqamət gözlənilir" : " · Saat: bilək və model enini daxil et";
-        metrics.textContent = `${fit ? `${fit.width.toFixed(1)} px` : "En: —"} · Pose: ${pose}${watch}${fps}`;
+        metrics.textContent = `${maskMode === "skin" ? "Dəri" : "Obyekt"} maskası · ${fit ? `${fit.width.toFixed(1)} px` : "En: —"} · Pose: ${pose}${watch}${fps}`;
         lastReport = startedAt = now;
         samples = 0;
       }

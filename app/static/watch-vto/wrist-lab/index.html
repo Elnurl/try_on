@@ -26,13 +26,17 @@
 </head>
 <body>
   <h1>Mobil bilək konturu</h1>
-  <p>Əlini açıq saxla, biləyini yavaş çevir. Yaşıl sahə modelin seçdiyi dəridir,
+  <p>Əlini açıq saxla, biləyini yavaş çevir. Yaşıl sahə modelin fondan ayırdığı bilək sahəsidir,
     sarı xətt isə biləyin həmin kadrda görünən enidir.</p>
   <div class="controls">
     <button id="camera" type="button">Arxa kameranı aç</button>
     <button id="stop" type="button" disabled>Dayandır</button>
   </div>
   <label>Xam videonu sına (yalnız bu cihazda) <input id="clip" type="file" accept="video/*"></label>
+  <label>Maska üsulu <select id="maskMode">
+    <option value="foreground">Bilək obyekti (yeni)</option>
+    <option value="skin">Dəri maskası (müqayisə)</option>
+  </select></label>
   <label><input id="mask" type="checkbox" checked> Maskanı və ölçü xəttini göstər</label>
   <label><input id="pose" type="checkbox" checked> Dirsək görünəndə Pose istifadə et</label>
   <label>Saat modeli (GLB) <input id="glb" type="file" accept=".glb,model/gltf-binary"></label>
@@ -49,6 +53,6 @@
     <canvas id="watchView" aria-hidden="true"></canvas>
   </div>
   <p id="metrics"></p>
-  <script type="module" src="./lab.js?v=2"></script>
+  <script type="module" src="./lab.js?v=3"></script>
 </body>
 </html>
