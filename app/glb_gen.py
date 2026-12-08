@@ -1157,9 +1157,19 @@ def generate_eyewear_glb(
         if lens_geo is None:
             continue
         is_clear = bool(lmeta.get("clear", False))
+        is_sunglass = bool(lmeta.get("sunglass", False)) or (
+            not is_clear and float(lmeta.get("opacity", 0) or 0) >= 0.35
+        )
         if is_clear:
             rgba = [*_rgb_to_linear((0.92, 0.96, 1.0)), 0.13]
             rough = 0.05
+            met = 0.08
+        elif is_sunglass:
+            # Keep the same shade as 2.5D (no lift) so toggling 2.5D ↔ 3D matches.
+            tint_rgb = _hex_to_rgb01(lmeta.get("tint", "#2a3038"), (0.12, 0.13, 0.15))
+            op = float(np.clip(lmeta.get("opacity", 0.58), 0.35, 0.68))
+            rgba = [*_rgb_to_linear(tint_rgb), op]
+            rough = 0.1
             met = 0.08
         else:
             tint_rgb = _hex_to_rgb01(lmeta.get("tint", "#2a3038"), (0.18, 0.20, 0.23))
@@ -1278,7 +1288,8 @@ def generate_eyewear_glb(
 
     hinge_y_frac = float(hinge.get("y", 0.32))
     hinge_y_mm = (0.5 - hinge_y_frac) * h_mm - by_mm
-    hinge_x_mm = half_w - max(2.8, sym_thick * 1.15)
+    # Keep in lockstep with vto-core 2.5D hingeInset (max(3.2, thick * 1.2)).
+    hinge_x_mm = half_w - max(3.2, sym_thick * 1.2)
     t_hx = hinge_x_mm / max(half_w, 1.0)
     hinge_z_mm = -bend_mm * (t_hx * t_hx) - front_thick * 0.55
 

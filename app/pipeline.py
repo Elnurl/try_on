@@ -19,7 +19,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
-PIPELINE_VERSION = 21
+PIPELINE_VERSION = 26
 log = logging.getLogger("vto.pipeline")
 MAX_SIDE = 1600
 DEFAULT_WIDTH_MM = 138.0
@@ -27,8 +27,11 @@ DEFAULT_TEMPLE_MM = 145.0
 MIN_WIDTH_MM, MAX_WIDTH_MM = 100.0, 175.0
 CLEAR_SHEEN_ALPHA = 10
 LENS_ALPHA_MIN, LENS_ALPHA_MAX = 0.10, 0.68
+# Dark sunglasses: keep real shade, but never fully opaque so eyes remain faintly visible.
+LENS_ALPHA_SUNGLASS_MAX = 0.58
 LENS_GAMMA = 1.0
-LENS_COLOR_KEEP = 0.42
+LENS_COLOR_KEEP = 0.62
+LENS_SUNGLASS_RGB_FLOOR = 16.0
 LENS_WIDTH_FACTOR = 1.04
 
 _REMBG_SESSION = None
@@ -321,15 +324,38 @@ def _lens_blobs(alpha: np.ndarray) -> tuple[list[np.ndarray], int]:
     return blobs, split
 
 
-def _rim_safe(blob: np.ndarray, dt: np.ndarray) -> np.ndarray:
+def _rim_safe(blob: np.ndarray, dt: np.ndarray, frac: float = 0.13) -> np.ndarray:
     """Erosion-based rim guard: unlike a dt threshold, cv2.erode treats the image border as
     background, so blobs clipped by the photo edge still lose their outer band."""
-    guard = max(2, int(round(max(2.5, float(dt.max()) * 0.13))))
+    guard = max(2, int(round(max(2.5, float(dt.max()) * frac))))
     k = 2 * guard + 1
     return cv2.erode(
         blob.astype(np.uint8), np.ones((k, k), np.uint8), iterations=1,
         borderType=cv2.BORDER_CONSTANT, borderValue=0,
     ).astype(bool)
+
+
+def _metal_lens_opening(blob: np.ndarray, bright_rim: np.ndarray, dt: np.ndarray) -> np.ndarray:
+    """Glass = the full opening inside a thin bright wire rim (ellipse-regularised).
+
+    Colour clustering alone leaves a weird smaller figure in the middle and an opaque dark
+    ring between gold and glass. Geometry fills the frame hole instead.
+    """
+    # Only the bright wire (+1px AA) stays opaque; glass must reach the inner rim edge.
+    keep_rim = cv2.dilate(bright_rim.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=1).astype(bool)
+    opening = blob & ~keep_rim
+    # Tiny geometric trim — large frac left a visible gap under the top rim.
+    opening = opening & _rim_safe(blob, dt, frac=0.02)
+    if opening.sum() < 0.2 * blob.sum():
+        opening = blob & ~keep_rim
+    # Round/ellipse glass matching the rim — kills jagged “weird figure” interiors.
+    cleaned = _regularize_lens_blob(opening, blob)
+    if cleaned.sum() >= 0.5 * blob.sum():
+        # Grow ellipse slightly so glass seats flush against the wire (no halo gap).
+        cleaned = cv2.dilate(cleaned.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=1).astype(bool)
+        cleaned &= blob & ~keep_rim
+        return cleaned
+    return opening
 
 
 def _lens_interior(blob: np.ndarray, px: np.ndarray, width: int) -> tuple[np.ndarray, bool]:
@@ -344,7 +370,23 @@ def _lens_interior(blob: np.ndarray, px: np.ndarray, width: int) -> tuple[np.nda
         return interior.astype(bool) & blob & _rim_safe(blob, dt), True
     rgb = px[..., :3].astype(np.float32)
     core = dt > dt.max() * 0.6
+    if core.sum() < 20:
+        return np.zeros(blob.shape, bool), False
     lens_rgb = np.median(rgb[core], axis=0)
+    luma = rgb.mean(axis=2)
+
+    # Thin gold/silver wire: glass must fill the whole rim opening, not a colour-cluster blob.
+    # The outer band is mostly dark glass; only the brightest ~10% is the actual metal wire.
+    rim_band = blob & (dt < max(2.5, dt.max() * 0.2)) & (alpha > 200)
+    if rim_band.sum() > 30:
+        bright_cut = max(95.0, float(np.percentile(luma[rim_band], 90)))
+        bright_rim = rim_band & (luma >= bright_cut)
+        if bright_rim.sum() > 20:
+            rim_rgb = np.median(rgb[bright_rim], axis=0)
+            rim_contrast = float(np.linalg.norm(rim_rgb - lens_rgb))
+            if rim_contrast >= 22 and float(np.mean(rim_rgb)) > 100:
+                return _metal_lens_opening(blob, bright_rim, dt), False
+
     close = (np.linalg.norm(rgb - lens_rgb, axis=2) < 34) & (dt > max(2.0, width * 0.006))
     close = cv2.morphologyEx(close.astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
     n, labels = cv2.connectedComponents(close, 8)
@@ -355,20 +397,21 @@ def _lens_interior(blob: np.ndarray, px: np.ndarray, width: int) -> tuple[np.nda
     areas = np.bincount(labels.ravel(), minlength=n)
     pieces = [i for i in range(1, n) if i == seed or areas[i] > 0.15 * areas[seed]]
     region = np.isin(labels, pieces).astype(np.uint8)
-    rim = blob & (dt < max(2.0, dt.max() * 0.12)) & (px[..., 3] > 200)
+    # Acetate / non-metal: grow by colour, exclude a darker rim sample when it contrasts.
+    rim = blob & (dt < max(2.0, dt.max() * 0.12)) & (alpha > 200)
     if rim.sum() > 30:
         rim_rgb = np.median(rgb[rim], axis=0)
-        allowed = (blob & (np.linalg.norm(rgb - rim_rgb, axis=2) > 20)).astype(np.uint8)
-        # Temples seen through a tinted lens break it into pieces; the hull bridges them.
-        hull = np.zeros(blob.shape, np.uint8)
-        cv2.fillPoly(hull, [cv2.convexHull(cv2.findNonZero(region))], 1)
-        region = hull & allowed
-        cross = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
-        for _ in range(max(3, int(width * 0.03))):
-            grown = cv2.dilate(region, cross) & allowed
-            if (grown == region).all():
-                break
-            region = grown
+        if float(np.linalg.norm(rim_rgb - lens_rgb)) >= 22:
+            allowed = (blob & (np.linalg.norm(rgb - rim_rgb, axis=2) > 20)).astype(np.uint8)
+            hull = np.zeros(blob.shape, np.uint8)
+            cv2.fillPoly(hull, [cv2.convexHull(cv2.findNonZero(region))], 1)
+            region = hull & allowed
+            cross = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
+            for _ in range(max(3, int(width * 0.03))):
+                grown = cv2.dilate(region, cross) & allowed
+                if (grown == region).all():
+                    break
+                region = grown
     k = max(5, int(width * 0.02)) | 1
     region = cv2.morphologyEx(region, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
     interior = _fill_holes(region.astype(bool)) & blob
@@ -450,8 +493,13 @@ def _apply_lenses(px: np.ndarray) -> tuple[np.ndarray, list[dict], list[np.ndarr
             rgb = _smooth_tint(rgb, interior)
             sunglass = _lens_is_sunglass(rgb, interior)
             transmission = np.power(rgb / 255, LENS_GAMMA)
-            lens_a = np.clip(1 - transmission.mean(axis=2, keepdims=True), LENS_ALPHA_MIN, LENS_ALPHA_MAX)
+            alpha_cap = LENS_ALPHA_SUNGLASS_MAX if sunglass else LENS_ALPHA_MAX
+            lens_a = np.clip(1 - transmission.mean(axis=2, keepdims=True), LENS_ALPHA_MIN, alpha_cap)
             target_rgb = rgb * LENS_COLOR_KEEP
+            if sunglass:
+                # Near-black lens RGB + any alpha still reads as a solid sticker; lift the tint
+                # so the face/eyes remain readable behind the shade.
+                target_rgb = np.maximum(target_rgb, LENS_SUNGLASS_RGB_FLOOR)
             target_a = lens_a * 255
             tint = _hex(np.median(rgb[interior], axis=0))
             opacity = round(float(np.median(target_a[interior])) / 255, 3)
@@ -774,7 +822,8 @@ def _temple_cut(
 
     # The outline is the silhouette; the texture must be solid all the way to it so the
     # extruded walls never sample transparent anti-aliased edge pixels.
-    idx = np.linspace(0, n - 1, min(n, 72)).round().astype(int)
+    # Dense enough for ExtrudeGeometry curveSegments without faceting the ear hook.
+    idx = np.linspace(0, n - 1, min(n, 120)).round().astype(int)
     outline = [[round(float(u[i]), 2), round(float(vt[i]), 2), round(float(vb[i]), 2)] for i in idx]
     poly = [(p[0] * r, (v_max - p[1]) * r) for p in outline] + [(p[0] * r, (v_max - p[2]) * r) for p in outline[::-1]]
     inside = np.zeros((th, tw), np.uint8)

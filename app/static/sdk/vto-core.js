@@ -262,9 +262,10 @@ function templeGeometry(length, h0, h1, thick, side, metal) {
   const drop = straight * 0.015;
   const line = [];
   const n = 20;
+  const leadIn = Math.max(2.2, thick * 0.7);
   for (let i = 0; i <= n; i += 1) {
     const f = i / n;
-    const u = -2.2 + f * (straight + 2.2);
+    const u = -leadIn + f * (straight + leadIn);
     line.push(new THREE.Vector2(u, -drop * f * f));
   }
   const m = 10;
@@ -329,7 +330,9 @@ function templeGeometry(length, h0, h1, thick, side, metal) {
 function cutTempleGeometry(cut, thick, side) {
   const pts = cut.outline;
   const [uMax, vMin, vMax] = cut.box;
-  const lead = [-1.6, pts[0][1], pts[0][2]];
+  // Overlap into the endpiece so the photo-cut arm never leaves a hinge hairline.
+  const leadIn = Math.max(2.2, thick * 0.7);
+  const lead = [-leadIn, pts[0][1], pts[0][2]];
   const all = [lead, ...pts];
   const shape = new THREE.Shape([
     ...all.map(([u, vt]) => new THREE.Vector2(u, vt)),
@@ -344,8 +347,8 @@ function cutTempleGeometry(cut, thick, side) {
     bevelThickness: bevel,
     bevelSize: bevel,
     bevelOffset: -bevel,
-    bevelSegments: 2,
-    curveSegments: 1,
+    bevelSegments: 3,
+    curveSegments: 5,
   });
   const pos = geo.attributes.position;
   const uv = geo.attributes.uv;
@@ -1141,9 +1144,23 @@ async function buildGlbGlasses(manifest) {
     const isPad = /nose_pad/i.test(node.name);
     const isLensNode = /lens|glass/i.test(node.name);
     const isTempleNode = /temple_(left|right)/i.test(node.name);
-    // Auto-GLB: drop the solid glass mesh (its rim edge reads as a second ring inside the
-    // frame). Light glare alone is enough for a 3D glass feel.
-    if (isAuto && isLensNode) {
+    // Auto-GLB clear glass: hide the mesh (rim edge reads as a second ring; glare is enough).
+    // Tinted / sunglass lenses stay visible so 3D matches the 2.5D shade.
+    const lensesMeta = manifest.lenses || [];
+    const anyDarkLens = lensesMeta.some((l) => l.sunglass || (!l.clear && (l.opacity || 0) >= 0.35));
+    let lensMeta = null;
+    if (isLensNode && lensesMeta.length) {
+      if (/left/i.test(node.name)) {
+        lensMeta = lensesMeta.find((l) => (l.center || [0.75])[0] > 0.5) || lensesMeta[lensesMeta.length - 1];
+      } else if (/right/i.test(node.name)) {
+        lensMeta = lensesMeta.find((l) => (l.center || [0.25])[0] < 0.5) || lensesMeta[0];
+      } else {
+        lensMeta = lensesMeta[0];
+      }
+    }
+    const lensDark =
+      (lensMeta && (lensMeta.sunglass || (!lensMeta.clear && (lensMeta.opacity || 0) >= 0.35))) || anyDarkLens;
+    if (isAuto && isLensNode && !lensDark) {
       node.visible = false;
       return;
     }
@@ -1162,18 +1179,25 @@ async function buildGlbGlasses(manifest) {
         (mat.transmission && mat.transmission > 0.05);
       if (isTransparent && !isPad) {
         hasGlass = true;
-        // Upgrade glass lenses to clearcoat PBR physical material for realistic curved studio reflections.
+        // Prefer manifest opacity so auto-3D sunglasses match the tuned 2.5D shade.
+        const op =
+          lensMeta && lensMeta.opacity != null
+            ? THREE.MathUtils.clamp(lensMeta.opacity, 0.08, 0.72)
+            : mat.opacity !== undefined
+              ? mat.opacity
+              : 0.25;
+        const tintHex = lensMeta && lensMeta.tint ? lensMeta.tint : null;
         const phys = new THREE.MeshPhysicalMaterial({
-          color: mat.color ? mat.color.clone() : new THREE.Color(0xffffff),
+          color: tintHex ? new THREE.Color(tintHex) : mat.color ? mat.color.clone() : new THREE.Color(0xffffff),
           map: mat.map || null,
           transparent: true,
-          opacity: mat.opacity !== undefined ? mat.opacity : 0.25,
-          roughness: Math.min(mat.roughness ?? 0.05, 0.05),
-          metalness: mat.metalness ?? 0.14,
-          clearcoat: 1.0,
-          clearcoatRoughness: 0.04,
-          reflectivity: 0.96,
-          envMapIntensity: 2.1,
+          opacity: op,
+          roughness: Math.min(mat.roughness ?? 0.05, 0.08),
+          metalness: mat.metalness ?? 0.1,
+          clearcoat: lensDark ? 0.55 : 1.0,
+          clearcoatRoughness: 0.06,
+          reflectivity: lensDark ? 0.55 : 0.96,
+          envMapIntensity: lensDark ? 0.55 : 2.1,
           depthWrite: false,
           side: THREE.DoubleSide,
         });
@@ -1244,7 +1268,8 @@ async function buildGlbGlasses(manifest) {
     const byOff = -(0.5 - ay) * modelHeightMm;
     for (const lens of manifest.lenses || []) {
       const dark = lens.sunglass || (!lens.clear && (lens.opacity || 0) >= 0.55);
-      const baseOpacity = dark ? 0.18 : 0.22;
+      // Soft glare only — dark shade comes from the real lens mesh (same opacity as 2.5D).
+      const baseOpacity = dark ? 0.1 : 0.22;
       const glareMat = new THREE.MeshBasicMaterial({
         map: glareTex,
         transparent: true,
@@ -1325,15 +1350,14 @@ export async function buildGlasses(manifest) {
     ? THREE.MathUtils.clamp(frontRimHint * 0.55, 1.3, 2.2)
     : THREE.MathUtils.clamp(frontRimHint * 0.65, 1.8, 4.4);
 
-  const frontMat = new THREE.MeshStandardMaterial({
+  // Unlit front photo: MeshStandard lighting turns translucent sunglass pixels into a milky
+  // grey disc and hides the eyes. The JPG/PNG already carries the frame's real shading.
+  const frontMat = new THREE.MeshBasicMaterial({
     map: tex,
     transparent: true,
-    depthWrite: true,
+    depthWrite: false,
     depthTest: true,
-    alphaTest: 0.05,
-    roughness: frontMetal ? 0.30 : 0.44,
-    metalness: frontMetal ? 0.22 : 0.04,
-    envMapIntensity: frontMetal ? 0.85 : 0.45,
+    alphaTest: 0.02,
     side: THREE.DoubleSide,
   });
   const front = new THREE.Mesh(bentPlane(W, H, bend), frontMat);
@@ -1394,7 +1418,7 @@ export async function buildGlasses(manifest) {
   const glareMats = [];
   for (const lens of manifest.lenses || []) {
     const dark = lens.sunglass || (!lens.clear && (lens.opacity || 0) >= 0.62);
-    const baseOpacity = dark ? 0.18 : 0.22;
+    const baseOpacity = dark ? 0.1 : 0.22;
     const glareMat = new THREE.MeshBasicMaterial({
       map: glareTex,
       transparent: true,
@@ -1405,16 +1429,19 @@ export async function buildGlasses(manifest) {
     glareMat.userData.baseOpacity = baseOpacity;
     const mesh = lensGlare(lens, W, H, bend, glareMat);
     if (mesh) {
-      mesh.renderOrder = 4;
+      mesh.renderOrder = 5;
       face.add(mesh);
       glareMats.push(glareMat);
     }
   }
 
   // Real lens optics (mild refraction) sampled from the camera/photo feed.
+  // Skip on sunglasses: the opaque refraction pass often samples the wrong backdrop
+  // (curtain/wall) and paints solid grey discs over the eyes.
   const refracts = [];
   const refractMats = [];
   for (const lens of manifest.lenses || []) {
+    if (lens.sunglass) continue;
     const mesh = lensRefraction(lens, W, H, bend, refractMats);
     if (mesh) {
       mesh.visible = false;
@@ -1461,17 +1488,27 @@ export async function buildGlasses(manifest) {
     side: THREE.DoubleSide,
   });
 
+  // Shared with glb_gen hinge seat so 2.5D and auto-3D endpieces line up.
+  const hingeInset = Math.max(3.2, symThick * 1.2);
+  let measuredStraight = 0;
+
   // Head-local +x is the wearer's left, so side +1 carries the "left" temple.
   for (const side of [-1, 1]) {
     const sideKey = side > 0 ? "left" : "right";
     const cfg = sideConfig(sideKey);
     const real = cfg.cut ? cutTempleGeometry(cfg.cut, cfg.thick, side) : null;
     const straightLen = real ? real.straight : cfg.length * 0.74;
+    measuredStraight = Math.max(measuredStraight, straightLen);
     let map = null;
     if (real) {
       map = cfg.cut.tex.clone();
+      map.colorSpace = THREE.SRGBColorSpace;
       map.wrapS = THREE.ClampToEdgeWrapping;
       map.wrapT = THREE.ClampToEdgeWrapping;
+      map.generateMipmaps = true;
+      map.minFilter = THREE.LinearMipmapLinearFilter;
+      map.magFilter = THREE.LinearFilter;
+      map.anisotropy = 16;
       map.needsUpdate = true;
     } else if (cfg.source) {
       map = templeTexture(photoTemples[cfg.source], straightLen, (cfg.h0 + cfg.h1) / 2);
@@ -1493,7 +1530,7 @@ export async function buildGlasses(manifest) {
     liftMats.push(armMat);
     const geo = real ? real.geo : templeGeometry(cfg.length, cfg.h0, cfg.h1, cfg.thick, side, cfg.metal);
     const pivot = new THREE.Group();
-    const hingeX = W / 2 - Math.max(3.2, cfg.thick * 1.2);
+    const hingeX = W / 2 - hingeInset;
     const t = hingeX / (W / 2);
     pivot.position.set(side * hingeX, (0.5 - hinge.y) * H, -bend * t * t - frontThick * 0.55);
     // Only the front carries the pantoscopic tilt; temples run back smoothly to the ears.
@@ -1519,7 +1556,8 @@ export async function buildGlasses(manifest) {
     widthMm: W,
     heightMm: H,
     bend,
-    straightMm: armLength * 0.74,
+    // Prefer the photo-cut straight run so ear splay matches the geometry on screen.
+    straightMm: measuredStraight || armLength * 0.74,
     bridge,
     face,
     pivots,
@@ -2248,8 +2286,9 @@ export function createTryOn(canvas) {
       for (const pivot of u.pivots) {
         pivot.rotation.y = -pivot.userData.side * splay;
       }
-      // Keep the sculpted head occluder snug against the temple channel (channel recess is -6.5%).
-      occX = Math.max(54, Math.min(faceHalf, hx + 2.5));
+      // Wrap the occluder out to the ear line the temples aim at, so tips bury behind the ear
+      // instead of floating past a narrower cheek shell.
+      occX = THREE.MathUtils.clamp(Math.max(hx + 2.5, targetX - 2), 54, faceHalf + 5);
     } else if (u.isGlb) {
       // One-piece uploaded models: bend the arms out so they reach the side of the head at the
       // ear, and keep the head occluder inside their inner edge so it never swallows them.

@@ -1,4 +1,4 @@
-import { createTryOn } from "./sdk/vto-core.js?v=50";
+import { createTryOn } from "./sdk/vto-core.js?v=58";
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
