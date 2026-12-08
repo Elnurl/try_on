@@ -5,15 +5,38 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>VİTRİN — Admin</title>
     <link rel="icon" href="/static/favicon.svg" />
-    <link rel="stylesheet" href="/static/app.css?v=2" />
+    <link rel="stylesheet" href="/static/app.css?v=3" />
+    <style>
+      .admin-tabs {
+        display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px;
+        padding: 6px; background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+      }
+      .admin-tab {
+        flex: 1 1 140px; min-height: 44px; border: 0; border-radius: 10px;
+        background: transparent; color: var(--muted); font: inherit; font-weight: 700;
+        cursor: pointer; padding: 10px 14px;
+      }
+      .admin-tab.active { background: var(--ink); color: #fff; }
+      .admin-tab small { display: block; font-weight: 500; opacity: 0.75; margin-top: 2px; }
+      .admin-pane[hidden] { display: none !important; }
+      .quick-links { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+      .pill {
+        display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px;
+        border: 1px solid var(--line); border-radius: 999px; background: #fff;
+        font-size: 13px; font-weight: 600; text-decoration: none;
+      }
+      .pill:hover { border-color: var(--ink); }
+    </style>
   </head>
   <body>
     <div class="wrap">
       <div class="top">
         <div class="brand">VİTRİN <small>Admin</small></div>
-        <div style="display:flex;gap:12px">
+        <div style="display:flex;gap:12px;flex-wrap:wrap">
           <a href="/" class="muted">Sayt</a>
-          <a href="/panel" class="muted">Panel</a>
+          <a href="/panel" class="muted">Geyim panel</a>
+          <a href="/studio" class="muted">Eynək studio</a>
+          <a href="/watch" class="muted">Saat VTO</a>
         </div>
       </div>
 
@@ -27,52 +50,157 @@
       </section>
 
       <div id="app" hidden>
-        <section class="card">
-          <h2>Analitika <span class="muted" id="periodLabel"></span></h2>
-          <p class="muted" style="margin-top:0">
-            Yalnız sən görürsən. Sınama sayı güzgüdən gəlir; hesab təxmini Standart tariflədir
-            (249 AZN + daxil 200 sınaq, artıq 0.80 AZN/sınaq). Girişdə 80 sınaq, artıq 1.00 AZN.
-          </p>
-          <div class="stats" id="totals"></div>
-          <table>
-            <thead>
-              <tr>
-                <th>Mağaza</th>
-                <th>Geyim</th>
-                <th>Sınama</th>
-                <th>Saniyə</th>
-                <th>Təxmini hesab</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody id="analytics"></tbody>
-          </table>
-        </section>
+        <nav class="admin-tabs" role="tablist" aria-label="VTO kateqoriyaları">
+          <button type="button" class="admin-tab active" data-tab="geyim" role="tab" aria-selected="true">
+            Geyim VTO<small>Güzgü · paltar</small>
+          </button>
+          <button type="button" class="admin-tab" data-tab="eynek" role="tab" aria-selected="false">
+            Eynək VTO<small>Studio · embed</small>
+          </button>
+          <button type="button" class="admin-tab" data-tab="saat" role="tab" aria-selected="false">
+            Saat VTO<small>Wrist lab</small>
+          </button>
+        </nav>
 
-        <section class="card">
-          <h2>Yeni mağaza / sayt</h2>
-          <p class="muted">API açarı yalnız bir dəfə göstərilir, onu saxlayın və mağaza sahibinə verin.</p>
-          <form id="createForm" class="row">
-            <label class="field">ID<input type="text" id="storeId" placeholder="geyim-baku" required /></label>
-            <label class="field">Ad<input type="text" id="storeName" placeholder="Geyim Bakı" /></label>
-            <div style="align-self: end"><button class="btn" type="submit">Yarat</button></div>
-          </form>
-          <p class="error" id="createError"></p>
-          <pre class="code" id="secret" hidden></pre>
-        </section>
+        <pre class="code" id="secret" hidden></pre>
 
-        <section class="card">
-          <h2>Mağazalar</h2>
-          <table>
-            <thead><tr><th>ID</th><th>Ad</th><th>Məhsul</th><th></th></tr></thead>
-            <tbody id="stores"></tbody>
-          </table>
-        </section>
+        <!-- ─── GEYİM ─── -->
+        <div class="admin-pane" id="pane-geyim" role="tabpanel">
+          <section class="card">
+            <h2>Geyim — sürətli keçidlər</h2>
+            <div class="quick-links">
+              <a class="pill" href="/panel" target="_blank">Mağaza paneli</a>
+              <a class="pill" href="/mirror" target="_blank">Güzgü / kiosk</a>
+              <a class="pill" href="/remote" target="_blank">Remote</a>
+              <a class="pill" href="/" target="_blank">Vitrin saytı</a>
+            </div>
+            <p class="muted" style="margin:0">
+              Paltar VTO: müştəri güzgüdə və ya linklə geyimi özündə görür. Sınama hesabı bu tabdadır.
+            </p>
+          </section>
+
+          <section class="card">
+            <h2>Analitika <span class="muted" id="periodLabel"></span></h2>
+            <p class="muted" style="margin-top:0">
+              Yalnız sən görürsən. Sınama sayı güzgüdən gəlir; hesab təxmini Standart tariflədir
+              (249 AZN + daxil 200 sınaq, artıq 0.80 AZN/sınaq).
+            </p>
+            <div class="stats" id="totals"></div>
+            <table>
+              <thead>
+                <tr>
+                  <th>Mağaza</th>
+                  <th>Geyim</th>
+                  <th>Sınama</th>
+                  <th>Saniyə</th>
+                  <th>Təxmini hesab</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="analytics"></tbody>
+            </table>
+          </section>
+
+          <section class="card">
+            <h2>Yeni geyim mağazası</h2>
+            <p class="muted">API açarı yalnız bir dəfə göstərilir — saxlayın və mağaza sahibinə verin.</p>
+            <form id="createGeyimForm" class="row">
+              <label class="field">ID<input type="text" name="id" placeholder="geyim-baku" required /></label>
+              <label class="field">Ad<input type="text" name="name" placeholder="Geyim Bakı" /></label>
+              <div style="align-self: end"><button class="btn" type="submit">Yarat</button></div>
+            </form>
+            <p class="error" id="createGeyimError"></p>
+          </section>
+
+          <section class="card">
+            <h2>Geyim mağazaları</h2>
+            <table>
+              <thead><tr><th>ID</th><th>Ad</th><th>Geyim</th><th>Eynək SKU</th><th></th></tr></thead>
+              <tbody id="storesGeyim"></tbody>
+            </table>
+          </section>
+        </div>
+
+        <!-- ─── EYNƏK ─── -->
+        <div class="admin-pane" id="pane-eynek" role="tabpanel" hidden>
+          <section class="card">
+            <h2>Eynək — sürətli keçidlər</h2>
+            <div class="quick-links">
+              <a class="pill" href="/studio" target="_blank">VTO Studio</a>
+              <a class="pill" href="/embed?store=demo" target="_blank">Demo embed</a>
+              <a class="pill" href="/sdk/eynek-vto.js" target="_blank">SDK skript</a>
+            </div>
+            <p class="muted" style="margin:0">
+              Eynək VTO: ön + yan şəkillərdən 2.5D / Avto 3D model. Satıcıya studio linki verin.
+            </p>
+          </section>
+
+          <section class="card">
+            <h2>Yeni eynək mağazası</h2>
+            <p class="muted">Eyni tenant sistemi — API açarı studio və embed üçün işləyir.</p>
+            <form id="createEynekForm" class="row">
+              <label class="field">ID<input type="text" name="id" placeholder="optik-baku" required /></label>
+              <label class="field">Ad<input type="text" name="name" placeholder="Optik Bakı" /></label>
+              <div style="align-self: end"><button class="btn" type="submit">Yarat</button></div>
+            </form>
+            <p class="error" id="createEynekError"></p>
+          </section>
+
+          <section class="card">
+            <h2>Eynək mağazaları</h2>
+            <table>
+              <thead><tr><th>ID</th><th>Ad</th><th>SKU</th><th></th></tr></thead>
+              <tbody id="storesEynek"></tbody>
+            </table>
+          </section>
+        </div>
+
+        <!-- ─── SAAT ─── -->
+        <div class="admin-pane" id="pane-saat" role="tabpanel" hidden>
+          <section class="card">
+            <h2>Saat — sürətli keçidlər</h2>
+            <div class="quick-links">
+              <a class="pill" href="/watch" target="_blank">Saat VTO (live)</a>
+              <a class="pill" href="/static/watch-vto/index.html" target="_blank">Wrist lab</a>
+            </div>
+            <p class="muted" style="margin:0">
+              Saat VTO ayrıca wrist pipeline-dır (MediaPipe əl + 3D GLB). Hələ eynək/geyim tenantından
+              asılı deyil — lab və canlı səhifə buradadır.
+            </p>
+          </section>
+
+          <section class="card">
+            <h2>Saat status</h2>
+            <div class="stats">
+              <div class="stat"><b>/watch</b><span>Canlı try-on</span></div>
+              <div class="stat"><b>GLB</b><span>Model yükləmə labda</span></div>
+              <div class="stat"><b>Mobil</b><span>Phone entry aktiv</span></div>
+            </div>
+            <p class="muted">
+              Növbəti: mağaza əsasında saat kataloqu (SKU + strap). Hazırda demo lab açıqdır —
+              <a href="/watch" target="_blank">tryon-wa.onrender.com/watch</a>
+            </p>
+            <div class="quick-links" style="margin-top:12px">
+              <a class="btn" href="/watch" target="_blank">Saat VTO-nu aç</a>
+              <a class="btn ghost" href="/static/watch-vto/index.html" target="_blank">Lab açılsın</a>
+            </div>
+          </section>
+
+          <section class="card">
+            <h2>Tenantlar (ümumi)</h2>
+            <p class="muted">Saat kataloqu gələndə eyni mağaza ID-ləri istifadə olunacaq.</p>
+            <table>
+              <thead><tr><th>ID</th><th>Ad</th><th></th></tr></thead>
+              <tbody id="storesSaat"></tbody>
+            </table>
+          </section>
+        </div>
       </div>
     </div>
     <script>
       const $ = (id) => document.getElementById(id);
       let password = sessionStorage.getItem("eynek-admin") || "";
+      let storesCache = [];
 
       async function api(path, opts = {}) {
         const res = await fetch(path, {
@@ -91,10 +219,25 @@
       function showSecret(lines) {
         $("secret").hidden = false;
         $("secret").textContent = lines.join("\n");
+        $("secret").scrollIntoView({ behavior: "smooth", block: "nearest" });
       }
 
       function money(n) {
         return `${Number(n || 0).toFixed(2).replace(/\.00$/, "")} AZN`;
+      }
+
+      function setTab(name) {
+        document.querySelectorAll(".admin-tab").forEach((b) => {
+          const on = b.dataset.tab === name;
+          b.classList.toggle("active", on);
+          b.setAttribute("aria-selected", on ? "true" : "false");
+        });
+        document.querySelectorAll(".admin-pane").forEach((p) => {
+          p.hidden = p.id !== `pane-${name}`;
+        });
+        try {
+          localStorage.setItem("eynek-admin-tab", name);
+        } catch (_) {}
       }
 
       async function loadAnalytics() {
@@ -104,9 +247,10 @@
           <div class="stat"><b>${data.totals.tryons}</b><span>Sınama</span></div>
           <div class="stat"><b>${data.totals.seconds}</b><span>Saniyə</span></div>
           <div class="stat"><b>${money(data.totals.billTotal)}</b><span>Təxmini cəm</span></div>`;
-        $("analytics").innerHTML = data.stores
-          .map(
-            (s) => `<tr>
+        $("analytics").innerHTML =
+          data.stores
+            .map(
+              (s) => `<tr>
               <td><b>${esc(s.name)}</b><div class="muted">${esc(s.id)}</div></td>
               <td>${s.garments ?? 0}</td>
               <td>${s.tryons}</td>
@@ -117,35 +261,26 @@
                 <a class="btn small ghost" href="/panel" target="_blank">Panel</a>
               </td>
             </tr>`,
-          )
-          .join("") || `<tr><td colspan="6" class="muted">Hələ məlumat yoxdur</td></tr>`;
+            )
+            .join("") || `<tr><td colspan="6" class="muted">Hələ məlumat yoxdur</td></tr>`;
       }
 
-      async function loadStores() {
-        const data = await api("/v1/admin/stores");
-        $("stores").innerHTML = data.stores
-          .map(
-            (s) => `<tr><td>${esc(s.id)}</td><td>${esc(s.name)}</td><td>${s.products}</td>
-              <td style="text-align:right;white-space:nowrap">
-                <button class="btn small ghost" data-key="${esc(s.id)}">Yeni API açarı</button>
-                <button class="btn small" data-link="${esc(s.id)}">Satıcı linki</button>
-              </td></tr>`,
-          )
-          .join("");
-        document.querySelectorAll("[data-key]").forEach((b) => {
+      function bindStoreActions(root) {
+        root.querySelectorAll("[data-key]").forEach((b) => {
           b.onclick = async () => {
             if (!confirm("Köhnə açar işləməyəcək. Davam?")) return;
             const r = await api(`/v1/admin/stores/${b.dataset.key}/key`, { method: "POST" });
             showSecret([
               `Mağaza: ${r.id}`,
               `API açarı: ${r.apiKey}`,
-              `Panel: ${location.origin}/panel`,
+              `Geyim panel: ${location.origin}/panel`,
               `Güzgü: ${location.origin}/mirror?store=${r.id}`,
+              `Eynək studio: ${location.origin}/studio`,
+              `Embed: ${location.origin}/embed?store=${r.id}`,
             ]);
-            window.scrollTo({ top: 0, behavior: "smooth" });
           };
         });
-        document.querySelectorAll("[data-link]").forEach((b) => {
+        root.querySelectorAll("[data-link]").forEach((b) => {
           b.onclick = async () => {
             const seller = prompt("Satıcının adı / ID (boş qala bilər):", "") ?? null;
             if (seller === null) return;
@@ -153,17 +288,96 @@
               method: "POST",
               body: JSON.stringify({ seller, ttl: 7 * 24 * 3600 }),
             });
-            showSecret([`Satıcı yükləmə linki (7 gün):`, r.studioUrl]);
-            window.scrollTo({ top: 0, behavior: "smooth" });
+            showSecret([`Eynək studio linki (7 gün):`, r.studioUrl]);
           };
         });
+      }
+
+      function renderStores() {
+        $("storesGeyim").innerHTML =
+          storesCache
+            .map(
+              (s) => `<tr>
+              <td>${esc(s.id)}</td><td>${esc(s.name)}</td>
+              <td>${s.garments ?? 0}</td><td>${s.products ?? 0}</td>
+              <td style="text-align:right;white-space:nowrap">
+                <a class="btn small ghost" href="/mirror?store=${encodeURIComponent(s.id)}" target="_blank">Güzgü</a>
+                <button class="btn small ghost" data-key="${esc(s.id)}">API açarı</button>
+              </td></tr>`,
+            )
+            .join("") || `<tr><td colspan="5" class="muted">Mağaza yoxdur</td></tr>`;
+
+        $("storesEynek").innerHTML =
+          storesCache
+            .map(
+              (s) => `<tr>
+              <td>${esc(s.id)}</td><td>${esc(s.name)}</td><td>${s.products ?? 0}</td>
+              <td style="text-align:right;white-space:nowrap">
+                <a class="btn small ghost" href="/embed?store=${encodeURIComponent(s.id)}" target="_blank">Embed</a>
+                <button class="btn small" data-link="${esc(s.id)}">Studio link</button>
+                <button class="btn small ghost" data-key="${esc(s.id)}">API açarı</button>
+              </td></tr>`,
+            )
+            .join("") || `<tr><td colspan="4" class="muted">Mağaza yoxdur</td></tr>`;
+
+        $("storesSaat").innerHTML =
+          storesCache
+            .map(
+              (s) => `<tr>
+              <td>${esc(s.id)}</td><td>${esc(s.name)}</td>
+              <td style="text-align:right">
+                <a class="btn small ghost" href="/watch" target="_blank">Saat VTO</a>
+              </td></tr>`,
+            )
+            .join("") || `<tr><td colspan="3" class="muted">Mağaza yoxdur</td></tr>`;
+
+        bindStoreActions($("storesGeyim"));
+        bindStoreActions($("storesEynek"));
+      }
+
+      async function loadStores() {
+        const data = await api("/v1/admin/stores");
+        storesCache = data.stores || [];
+        renderStores();
+      }
+
+      async function createStore(form, errEl) {
+        errEl.textContent = "";
+        try {
+          const fd = new FormData(form);
+          const r = await api("/v1/admin/stores", {
+            method: "POST",
+            body: JSON.stringify({ id: String(fd.get("id") || "").trim(), name: String(fd.get("name") || "").trim() }),
+          });
+          showSecret([
+            `Mağaza: ${r.id}`,
+            `API açarı: ${r.apiKey}`,
+            "",
+            `Geyim panel: ${location.origin}/panel`,
+            `Güzgü: ${location.origin}/mirror?store=${r.id}`,
+            `Eynək studio: ${location.origin}/studio`,
+            `Embed: ${location.origin}/embed?store=${r.id}`,
+            `Saat: ${location.origin}/watch`,
+          ]);
+          form.reset();
+          await loadStores();
+          await loadAnalytics().catch(() => {});
+        } catch (err) {
+          errEl.textContent = err.message;
+        }
       }
 
       async function load() {
         await Promise.all([loadAnalytics(), loadStores()]);
         $("loginCard").hidden = true;
         $("app").hidden = false;
+        const saved = localStorage.getItem("eynek-admin-tab") || "geyim";
+        setTab(["geyim", "eynek", "saat"].includes(saved) ? saved : "geyim");
       }
+
+      document.querySelectorAll(".admin-tab").forEach((b) => {
+        b.addEventListener("click", () => setTab(b.dataset.tab));
+      });
 
       $("loginForm").addEventListener("submit", async (e) => {
         e.preventDefault();
@@ -176,26 +390,13 @@
         }
       });
 
-      $("createForm").addEventListener("submit", async (e) => {
+      $("createGeyimForm").addEventListener("submit", (e) => {
         e.preventDefault();
-        $("createError").textContent = "";
-        try {
-          const r = await api("/v1/admin/stores", {
-            method: "POST",
-            body: JSON.stringify({ id: $("storeId").value.trim(), name: $("storeName").value.trim() }),
-          });
-          showSecret([
-            `Mağaza: ${r.id}`,
-            `API açarı: ${r.apiKey}`,
-            "",
-            `Panel: ${location.origin}/panel`,
-            `Güzgü: ${location.origin}/mirror?store=${r.id}`,
-          ]);
-          $("createForm").reset();
-          load();
-        } catch (err) {
-          $("createError").textContent = err.message;
-        }
+        createStore(e.target, $("createGeyimError"));
+      });
+      $("createEynekForm").addEventListener("submit", (e) => {
+        e.preventDefault();
+        createStore(e.target, $("createEynekError"));
       });
 
       load().catch(() => {});

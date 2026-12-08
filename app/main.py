@@ -428,7 +428,13 @@ class StoreRequest(BaseModel):
 
 @app.get("/v1/admin/stores", dependencies=[Depends(require_admin)])
 def admin_stores():
-    return {"stores": list_stores()}
+    stores = list_stores()
+    for s in stores:
+        try:
+            s["garments"] = len(list_garments(s["id"]))
+        except Exception:  # noqa: BLE001
+            s["garments"] = 0
+    return {"stores": stores}
 
 
 @app.post("/v1/admin/stores", dependencies=[Depends(require_admin)])
