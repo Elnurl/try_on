@@ -19,7 +19,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
-PIPELINE_VERSION = 27
+PIPELINE_VERSION = 28
 log = logging.getLogger("vto.pipeline")
 MAX_SIDE = 1600
 DEFAULT_WIDTH_MM = 138.0
@@ -358,9 +358,28 @@ def _metal_lens_opening(blob: np.ndarray, bright_rim: np.ndarray, dt: np.ndarray
     return opening
 
 
+def _geometric_lens_opening(blob: np.ndarray, dt: np.ndarray, frac: float = 0.10) -> np.ndarray:
+    """Full glass opening inside the rim — ignores temples/reflections that break colour masks."""
+    opening = _rim_safe(blob, dt, frac=frac)
+    if opening.sum() < 20:
+        return opening
+    cleaned = _regularize_lens_blob(opening, blob)
+    if cleaned.sum() >= 0.5 * max(opening.sum(), 1):
+        return cleaned & blob
+    # Ellipse fallback when morphology left a bite: fill the blob's best-fit ellipse, then rim-safe.
+    cnts, _ = cv2.findContours(blob.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if cnts and len(max(cnts, key=cv2.contourArea)) >= 30:
+        ell = cv2.fitEllipse(max(cnts, key=cv2.contourArea).astype(np.float32))
+        em = np.zeros(blob.shape, np.uint8)
+        cv2.ellipse(em, ell, 1, -1)
+        opening = _rim_safe(em.astype(bool) & blob, dt, frac=frac)
+    return opening
+
+
 def _lens_interior(blob: np.ndarray, px: np.ndarray, width: int) -> tuple[np.ndarray, bool]:
     alpha = px[..., 3]
     dt = cv2.distanceTransform(blob.astype(np.uint8), cv2.DIST_L2, 5)
+    geo = _geometric_lens_opening(blob, dt)
     inner = cv2.erode(blob.astype(np.uint8), np.ones((5, 5), np.uint8), iterations=2).astype(bool)
     trans = inner & (alpha < 40)
     if trans.sum() > 0.25 * blob.sum():
@@ -369,14 +388,16 @@ def _lens_interior(blob: np.ndarray, px: np.ndarray, width: int) -> tuple[np.nda
         cv2.fillPoly(interior, [hull], 1)
         return interior.astype(bool) & blob & _rim_safe(blob, dt), True
     rgb = px[..., :3].astype(np.float32)
-    core = dt > dt.max() * 0.6
+    core = dt > dt.max() * 0.55
     if core.sum() < 20:
-        return np.zeros(blob.shape, bool), False
+        return geo if geo.sum() >= 20 else np.zeros(blob.shape, bool), False
     lens_rgb = np.median(rgb[core], axis=0)
     luma = rgb.mean(axis=2)
+    core_std = float(np.mean(np.std(rgb[core], axis=0)))
+    chroma = float(np.max(lens_rgb) - np.min(lens_rgb))
+    mean_l = float(np.mean(lens_rgb))
 
     # Thin gold/silver wire: glass must fill the whole rim opening, not a colour-cluster blob.
-    # The outer band is mostly dark glass; only the brightest ~10% is the actual metal wire.
     rim_band = blob & (dt < max(2.5, dt.max() * 0.2)) & (alpha > 200)
     if rim_band.sum() > 30:
         bright_cut = max(95.0, float(np.percentile(luma[rim_band], 90)))
@@ -387,17 +408,27 @@ def _lens_interior(blob: np.ndarray, px: np.ndarray, width: int) -> tuple[np.nda
             if rim_contrast >= 22 and float(np.mean(rim_rgb)) > 100:
                 return _metal_lens_opening(blob, bright_rim, dt), False
 
+    # Clear optical glass: temples show through → high variance, weak chroma (not blue/green tint).
+    if geo.sum() >= 20 and chroma < 28 and (
+        (mean_l > 145 and core_std > 22) or (mean_l > 100 and core_std > 48)
+    ):
+        return geo, True
+
+    # Tinted / sunglass acetate: always paint the geometric opening. Colour clustering leaves
+    # crescent leftovers where temples or sky show through light blue/grey lenses.
+    if geo.sum() >= 0.35 * blob.sum():
+        return geo, False
+
     close = (np.linalg.norm(rgb - lens_rgb, axis=2) < 34) & (dt > max(2.0, width * 0.006))
     close = cv2.morphologyEx(close.astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
     n, labels = cv2.connectedComponents(close, 8)
     if n <= 1:
-        return np.zeros(blob.shape, bool), False
+        return geo if geo.any() else np.zeros(blob.shape, bool), False
     counts = np.bincount(labels[core & (labels > 0)], minlength=n)
     seed = int(np.argmax(counts)) if counts.any() else 1 + int(np.argmax(np.bincount(labels[labels > 0])[1:]))
     areas = np.bincount(labels.ravel(), minlength=n)
     pieces = [i for i in range(1, n) if i == seed or areas[i] > 0.15 * areas[seed]]
     region = np.isin(labels, pieces).astype(np.uint8)
-    # Acetate / non-metal: grow by colour, exclude a darker rim sample when it contrasts.
     rim = blob & (dt < max(2.0, dt.max() * 0.12)) & (alpha > 200)
     if rim.sum() > 30:
         rim_rgb = np.median(rgb[rim], axis=0)
@@ -414,8 +445,10 @@ def _lens_interior(blob: np.ndarray, px: np.ndarray, width: int) -> tuple[np.nda
                 region = grown
     k = max(5, int(width * 0.02)) | 1
     region = cv2.morphologyEx(region, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
-    interior = _fill_holes(region.astype(bool)) & blob
-    interior = interior & _rim_safe(blob, dt)
+    interior = _fill_holes(region.astype(bool)) & blob & _rim_safe(blob, dt)
+    # Never leave unpainted crescents: union with geometry when colour mask is incomplete.
+    if geo.sum() > interior.sum() * 1.05:
+        interior = (interior | geo) & blob
     return interior, False
 
 
@@ -445,15 +478,30 @@ def _smooth_tint(rgb: np.ndarray, mask: np.ndarray) -> np.ndarray:
     """Low-order colour field over the lens: keeps the tint gradient, drops whatever the photo
     showed through or on the lens (temples, logos, reflections)."""
     ys, xs = np.nonzero(mask)
+    if len(xs) < 30:
+        return rgb.astype(np.float32)
     h, w = mask.shape
+    luma = rgb.mean(axis=2)
+    sample_luma = luma[ys, xs]
+    # Drop dark temple-through-glass and hot specular outliers before fitting the tint field.
+    lo, hi = np.percentile(sample_luma, [12, 92])
+    keep0 = (sample_luma >= lo) & (sample_luma <= hi)
+    if keep0.sum() < 30:
+        keep0 = np.ones(len(xs), bool)
     u, v = xs / w, ys / h
     basis = np.stack([np.ones_like(u), u, v, u * u, u * v, v * v], axis=1)
     target = rgb[ys, xs]
-    keep = np.ones(len(xs), bool)
+    keep = keep0.copy()
+    coef = None
     for _ in range(3):
+        if keep.sum() < 20:
+            break
         coef, *_ = np.linalg.lstsq(basis[keep], target[keep], rcond=None)
         resid = np.linalg.norm(target - basis @ coef, axis=1)
-        keep = resid < max(6.0, 2.0 * float(np.median(resid[keep])) * 1.4826)
+        keep = keep0 & (resid < max(6.0, 2.0 * float(np.median(resid[keep])) * 1.4826))
+    if coef is None:
+        fill = np.median(target[keep0], axis=0)
+        return np.where(mask[..., None], fill, rgb).astype(np.float32)
     yy, xx = np.mgrid[0:h, 0:w]
     uu, vv = xx / w, yy / h
     field = np.stack([np.ones_like(uu), uu, vv, uu * uu, uu * vv, vv * vv], axis=2) @ coef
@@ -471,12 +519,21 @@ def _apply_lenses(px: np.ndarray) -> tuple[np.ndarray, list[dict], list[np.ndarr
     h, w = px.shape[:2]
     out = px.astype(np.float32)
     blobs, split = _lens_blobs(px[..., 3])
-    items: list[tuple[dict, np.ndarray]] = []
+    draft: list[tuple[dict, np.ndarray, np.ndarray, bool]] = []
     for blob in blobs:
         interior, clear = _lens_interior(blob, px, w)
         interior = _cut_lens_leaks(interior)
         if interior.sum() < 0.01 * h * w:
             continue
+        draft.append(({}, interior, blob, clear))
+
+    # Left/right must agree: one clear + one tinted (common with uneven rembg) → both tinted.
+    if len(draft) == 2 and draft[0][3] != draft[1][3]:
+        draft = [(meta, interior, blob, False) for meta, interior, blob, _clear in draft]
+
+    items: list[tuple[dict, np.ndarray]] = []
+    tint_rgbs: list[np.ndarray] = []
+    for _meta, interior, blob, clear in draft:
         sunglass = False
         weight = cv2.GaussianBlur(interior.astype(np.float32), (0, 0), max(1.0, w * 0.0025)) * interior
         weight = weight[..., None]
@@ -503,6 +560,7 @@ def _apply_lenses(px: np.ndarray) -> tuple[np.ndarray, list[dict], list[np.ndarr
             target_a = lens_a * 255
             tint = _hex(np.median(rgb[interior], axis=0))
             opacity = round(float(np.median(target_a[interior])) / 255, 3)
+            tint_rgbs.append(np.median(rgb[interior], axis=0))
         out[..., :3] = rgb * (1 - weight) + target_rgb * weight
         out[..., 3:4] = alpha * (1 - weight) + target_a * weight
         ys, xs = np.nonzero(interior)
@@ -527,6 +585,13 @@ def _apply_lenses(px: np.ndarray) -> tuple[np.ndarray, list[dict], list[np.ndarr
                 interior,
             )
         )
+
+    # Harmonise tint hex when both sides are coloured but sampled differently.
+    if len(items) == 2 and tint_rgbs and not items[0][0]["clear"] and not items[1][0]["clear"]:
+        shared = _hex(np.mean(np.stack(tint_rgbs, axis=0), axis=0))
+        for lens, _ in items:
+            lens["tint"] = shared
+
     items.sort(key=lambda pair: pair[0]["center"][0])
     lenses = [pair[0] for pair in items]
     interiors = [pair[1] for pair in items]
