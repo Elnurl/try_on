@@ -29,7 +29,8 @@ const CALIB_SAMPLES = 90;
 const PANTO_TILT = THREE.MathUtils.degToRad(7);
 /** Depth (mm behind the front) where an uploaded model's temples start bending outward. */
 const GLB_HINGE_DEPTH = 10;
-const TEMPLE_DROP = THREE.MathUtils.degToRad(2.0);
+/** Temples stay level with the head; ear-hook drop lives in the cut outline, not a global pitch. */
+const TEMPLE_DROP = THREE.MathUtils.degToRad(0.35);
 const LOST_FACE_MS = 400;
 const USER_OFFSET_MM = 12;
 const LM = {
@@ -94,7 +95,7 @@ function loadTexture(url) {
 }
 
 function bentPlane(w, h, bend, lift = 0) {
-  const geo = new THREE.PlaneGeometry(w, h, 48, 4);
+  const geo = new THREE.PlaneGeometry(w, h, 64, 12);
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i += 1) {
     const t = pos.getX(i) / (w / 2);
@@ -259,14 +260,14 @@ function lensRefraction(lens, w, h, bend, refractMats) {
 function templeGeometry(length, h0, h1, thick, side, metal) {
   const straight = length * 0.74;
   const hook = Math.min(24, Math.max(16, (length - straight) * 0.65));
-  const drop = straight * 0.015;
+  // Shaft stays level — downward sag here used to fake head-wrap from 3/4 photos incorrectly.
   const line = [];
   const n = 20;
   const leadIn = Math.max(2.2, thick * 0.7);
   for (let i = 0; i <= n; i += 1) {
     const f = i / n;
     const u = -leadIn + f * (straight + leadIn);
-    line.push(new THREE.Vector2(u, -drop * f * f));
+    line.push(new THREE.Vector2(u, 0));
   }
   const m = 10;
   for (let j = 1; j <= m; j += 1) {
@@ -326,10 +327,40 @@ function templeGeometry(length, h0, h1, thick, side, metal) {
 /**
  * Temple extruded from its real outline in the seller's side photo (mm, hinge at u = 0), with
  * the rectified photo projected onto it from the side: shape, hook, colour and logo as photographed.
+ *
+ * Any early "sag" in the outline is treated as head-wrap (bent in X toward the skull), not as a
+ * vertical droop — matching how a 3/4 side photo foreshortens the wrap around the head.
  */
 function cutTempleGeometry(cut, thick, side) {
-  const pts = cut.outline;
+  const raw = cut.outline || [];
   const [uMax, vMin, vMax] = cut.box;
+  const heights = raw
+    .slice(0, Math.max(2, raw.length >> 1))
+    .map(([, vt, vb]) => vt - vb)
+    .sort((a, b) => a - b);
+  const h = heights[heights.length >> 1] || 4;
+  const dropAt = -Math.max(2.8, h * 0.5);
+  let hookIdx = Math.floor(raw.length * 0.78);
+  for (let i = Math.floor(raw.length * 0.55); i < raw.length; i += 1) {
+    if ((raw[i][1] + raw[i][2]) / 2 < dropAt) {
+      hookIdx = i;
+      break;
+    }
+  }
+  let wrap = typeof cut.wrapMm === "number" ? cut.wrapMm : 0;
+  for (let i = 0; i < hookIdx; i += 1) {
+    wrap = Math.max(wrap, -((raw[i][1] + raw[i][2]) / 2));
+  }
+  wrap = THREE.MathUtils.clamp(wrap, 0, 14);
+  const hook0 = raw.length ? (raw[Math.min(hookIdx, raw.length - 1)][1] + raw[Math.min(hookIdx, raw.length - 1)][2]) / 2 : 0;
+  const pts = raw.map(([u, vt, vb], i) => {
+    const half = (vt - vb) / 2;
+    let mid = (vt + vb) / 2;
+    if (i < hookIdx) mid = 0;
+    else mid = Math.max(mid - hook0, -18);
+    return [u, mid + half, mid - half];
+  });
+  const straight = cut.straightMm != null ? cut.straightMm : pts[Math.min(hookIdx, pts.length - 1)]?.[0] ?? uMax * 0.74;
   // Overlap into the endpiece so the photo-cut arm never leaves a hinge hairline.
   const leadIn = Math.max(2.2, thick * 0.7);
   const lead = [-leadIn, pts[0][1], pts[0][2]];
@@ -338,8 +369,6 @@ function cutTempleGeometry(cut, thick, side) {
     ...all.map(([u, vt]) => new THREE.Vector2(u, vt)),
     ...all.map(([u, , vb]) => new THREE.Vector2(u, vb)).reverse(),
   ]);
-  const heights = pts.slice(0, Math.max(2, pts.length >> 1)).map(([, vt, vb]) => vt - vb).sort((a, b) => a - b);
-  const h = heights[heights.length >> 1];
   const bevel = Math.min(0.4, thick * 0.25, h * 0.2);
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: thick,
@@ -357,18 +386,13 @@ function cutTempleGeometry(cut, thick, side) {
   }
   geo.translate(0, 0, -thick / 2);
   geo.rotateY(Math.PI / 2);
-  // The ear hook starts where the centre line leaves the straight run.
-  let straight = uMax * 0.74;
-  const dropAt = -Math.max(2.5, h * 0.6);
-  for (const [u, vt, vb] of pts) {
-    if ((vt + vb) / 2 < dropAt) {
-      straight = u;
-      break;
-    }
-  }
   const hook = Math.max(8, uMax - straight);
   for (let i = 0; i < pos.count; i += 1) {
     const z = pos.getZ(i);
+    // Head-wrap from the side photo → inward X along the shaft (not downward Y).
+    const along = THREE.MathUtils.clamp(-z / Math.max(uMax, 1), 0, 1);
+    const wrapF = Math.min(1, along / 0.78);
+    pos.setX(i, pos.getX(i) - side * wrap * 0.65 * wrapF * wrapF);
     if (z < -straight) {
       const f = THREE.MathUtils.clamp((-z - straight) / hook, 0, 1);
       pos.setX(i, pos.getX(i) - side * 4.5 * f * f);
@@ -1357,7 +1381,8 @@ export async function buildGlasses(manifest) {
     transparent: true,
     depthWrite: false,
     depthTest: true,
-    alphaTest: 0.02,
+    // Low alphaTest + soft pipeline edges: hard cutoffs made rims look pixel-staircased.
+    alphaTest: 0.012,
     side: THREE.DoubleSide,
   });
   const front = new THREE.Mesh(bentPlane(W, H, bend), frontMat);

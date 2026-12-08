@@ -19,7 +19,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
-PIPELINE_VERSION = 26
+PIPELINE_VERSION = 27
 log = logging.getLogger("vto.pipeline")
 MAX_SIDE = 1600
 DEFAULT_WIDTH_MM = 138.0
@@ -122,7 +122,7 @@ def _rembg(img: Image.Image) -> np.ndarray:
 
 
 def remove_background(img: Image.Image) -> tuple[np.ndarray, str]:
-    px = np.array(img)
+    px = np.array(img.convert("RGBA"))
     if (px[..., 3] < 10).mean() > 0.05:
         return px, "alpha"
     border = _border_pixels(px[..., :3])
@@ -568,16 +568,15 @@ def _frame_rim_mm(px: np.ndarray, width_mm: float, finish: str) -> tuple[float, 
 
 
 def _refine_alpha_edges(px: np.ndarray) -> np.ndarray:
-    """Drop fuzzy halos; keep a crisp frame edge."""
+    """Drop fuzzy halos; keep a soft anti-aliased frame edge (hard thresholds look jagged in VTO)."""
     out = px.copy()
     a = out[..., 3].astype(np.float32)
-    a = cv2.GaussianBlur(a, (0, 0), 0.55)
-    strong = a > 210
-    weak = (a > 48) & (a <= 210)
-    a = np.where(strong, 255, np.where(weak, a, 0))
-    mask = (a > 200).astype(np.uint8)
+    a = cv2.GaussianBlur(a, (0, 0), 0.45)
+    # Soft ramp instead of binary cut — preserves sub-pixel rim coverage under mipmaps.
+    a = np.clip((a - 28.0) * (255.0 / 200.0), 0, 255)
+    mask = (a > 160).astype(np.uint8)
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
-    a = np.where(mask > 0, np.maximum(a, mask.astype(np.float32) * 255), 0)
+    a = np.where(mask > 0, np.maximum(a, 8.0), 0)
     out[..., 3] = np.clip(a, 0, 255).astype(np.uint8)
     return out
 
@@ -769,7 +768,12 @@ def _temple_cut(
 
     Heights in a 3/4 shot are true and only the length is foreshortened, so the camera slope of
     the straight run is sheared away (heights kept) and the length is stretched until the arc
-    matches the temple size on the frame. Returns the texture and its outline in mm.
+    matches the temple size on the frame.
+
+    Critical: in a 3/4 product photo the temple's head-wrap (left/right around the skull) often
+    looks like a downward sag in the silhouette. That residual must NOT become vertical drop in
+    the extruded arm — only the real ear-hook at the tip stays in Y; wrap is reported as wrapMm
+    for the client to bend in X.
     """
     n = len(runs)
     if n < 40:
@@ -782,8 +786,27 @@ def _temple_cut(
     k = max(8, int(n * 0.6))
     slope, base = np.polyfit(d[:k], mids[:k], 1)
     line = base + slope * d
-    vc = _smooth((line - mids) * sy, 7)
-    du, dv = np.diff(d), np.diff(vc)
+
+    half_mm = _smooth(((bots - tops) / 2) * sy, 7)
+    mid_mm = _smooth((line - mids) * sy, 7)
+    h_med = float(np.median(half_mm * 2))
+    drop_thr = -max(2.8, 0.5 * h_med)
+    i_hook = int(n * 0.78)
+    for i in range(int(n * 0.58), n):
+        if mid_mm[i] < drop_thr:
+            i_hook = i
+            break
+
+    # Shaft wrap residual (photo "sag") → lateral; keep only tip ear-hook in vertical.
+    wrap_mm = float(np.clip(-float(mid_mm[: max(i_hook, 1)].min()), 0.0, 14.0))
+    mid_flat = np.zeros(n, np.float32)
+    if i_hook < n:
+        mid_flat[i_hook:] = mid_mm[i_hook:] - mid_mm[i_hook]
+        mid_flat[i_hook:] = np.maximum(mid_flat[i_hook:], -18.0)
+    vt = mid_flat + half_mm + 0.15
+    vb = mid_flat - half_mm - 0.15
+
+    du, dv = np.diff(d), np.diff(mid_flat)
 
     def arc(sx: float) -> float:
         return float(np.hypot(du * sx, dv).sum())
@@ -797,8 +820,6 @@ def _temple_cut(
             lo, hi = (mid, hi) if arc(mid) < temple_mm else (lo, mid)
     sx = lo
 
-    vt = _smooth((line - tops) * sy + 0.15, 7)
-    vb = _smooth((line - bots) * sy - 0.15, 7)
     u = d * sx
     u_max = float(u[-1])
     v_min, v_max = float(vb.min()) - 0.6, float(vt.max()) + 0.6
@@ -816,8 +837,12 @@ def _temple_cut(
 
     uu, vv = np.meshgrid(np.arange(tw, dtype=np.float32) / r, v_max - np.arange(th, dtype=np.float32) / r)
     dd = uu / sx
+    # Recentre each column on its real photo mid, but place it on the flattened V axis so wrap
+    # does not leave empty bands after shaft straightening.
+    mid_at = np.interp(dd.ravel(), d, mids).reshape(dd.shape)
+    flat_at = np.interp(dd.ravel(), d, mid_flat).reshape(dd.shape)
     map_x = (xs[0] + (dd if tip_right else -dd)).astype(np.float32)
-    map_y = (base + slope * dd - vv / sy).astype(np.float32)
+    map_y = (mid_at - (vv - flat_at) / sy).astype(np.float32)
     tex = cv2.remap(src, map_x, map_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
 
     # The outline is the silhouette; the texture must be solid all the way to it so the
@@ -837,7 +862,12 @@ def _temple_cut(
         return None
     rgb = cv2.inpaint(np.ascontiguousarray(rgb), (~solid).astype(np.uint8) * 255, 4, cv2.INPAINT_TELEA)
     out = np.dstack([rgb, inside])
-    info = {"outline": outline, "box": [round(u_max, 2), round(v_min, 2), round(v_max, 2)]}
+    info = {
+        "outline": outline,
+        "box": [round(u_max, 2), round(v_min, 2), round(v_max, 2)],
+        "wrapMm": round(wrap_mm, 2),
+        "straightMm": round(float(u[min(i_hook, n - 1)]), 2),
+    }
     return Image.fromarray(out, "RGBA"), info
 
 
