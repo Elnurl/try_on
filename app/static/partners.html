@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="az">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>VİTRİN — Satıcı paneli</title>
+    <link rel="icon" href="/static/favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/static/partners.css?v=3" />
+    <script src="/static/vendor/qr/qrcode.js" defer></script>
+    <script src="/static/partners.js?v=3" defer></script>
+  </head>
+  <body>
+    <!-- Login -->
+    <div class="login-screen" id="loginScreen">
+      <div class="login-card">
+        <div class="login-brand">
+          <div class="logo-word">VİTRİN</div>
+          <span class="pill-badge">SATICI PANELİ</span>
+        </div>
+        <h1>Partnyor girişi</h1>
+        <p class="lead">Mağaza ID və parolla daxil olun.</p>
+        <form id="loginForm" autocomplete="on">
+          <label class="field">
+            Mağaza ID
+            <input
+              type="text"
+              id="storeId"
+              name="storeId"
+              required
+              autocomplete="username"
+              placeholder="məs. demo-watch"
+            />
+          </label>
+          <label class="field">
+            Parol
+            <input
+              type="password"
+              id="password"
+              name="password"
+              required
+              autocomplete="current-password"
+            />
+          </label>
+          <button class="btn btn-accent" type="submit" id="loginBtn">Daxil ol</button>
+        </form>
+        <p class="error" id="loginError" role="alert"></p>
+        <p class="login-hint muted">Demo: <code>demo-watch</code> / <code>demo1234</code></p>
+      </div>
+    </div>
+
+    <!-- App shell -->
+    <div class="app-shell" id="appShell" hidden>
+      <aside class="sidebar" id="sidebar">
+        <div class="sidebar-top">
+          <div class="logo-word">VİTRİN</div>
+          <span class="pill-badge">SATICI PANELİ</span>
+
+          <div class="store-card" id="sidebarStoreCard">
+            <div class="store-avatar" id="sidebarAvatar" aria-hidden="true">V</div>
+            <div class="store-card-meta">
+              <div class="store-card-name" id="sidebarStoreName">—</div>
+              <button type="button" class="store-card-link" data-nav="settings">
+                Mağaza məlumatları
+              </button>
+            </div>
+          </div>
+
+          <nav class="side-nav" aria-label="Satıcı menyu">
+            <button type="button" class="nav-item is-active" data-nav="overview">
+              <span class="nav-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                  <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                  <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                  <rect x="14" y="14" width="7" height="7" rx="1.5" />
+                </svg>
+              </span>
+              <span>İcmal</span>
+            </button>
+            <button type="button" class="nav-item" data-nav="products">
+              <span class="nav-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+                  <path d="M3.3 7 12 12l8.7-5" />
+                  <path d="M12 22V12" />
+                </svg>
+              </span>
+              <span>Məhsullar</span>
+              <span class="nav-count" id="navProductCount">0</span>
+            </button>
+            <button type="button" class="nav-item" data-nav="settings">
+              <span class="nav-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <circle cx="12" cy="12" r="3" />
+                  <path
+                    d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9c.3.6.9 1 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"
+                  />
+                </svg>
+              </span>
+              <span>Mağaza məlumatları</span>
+            </button>
+            <button type="button" class="nav-item" data-nav="orders">
+              <span class="nav-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M3 7h13v10H3z" />
+                  <path d="M16 10h4l1 3v4h-5" />
+                  <circle cx="7.5" cy="19" r="1.5" />
+                  <circle cx="17.5" cy="19" r="1.5" />
+                </svg>
+              </span>
+              <span>Sifarişlər</span>
+            </button>
+          </nav>
+        </div>
+
+        <div class="sidebar-foot">
+          <a class="foot-link" id="vitrinReturnLink" href="/" target="_blank" rel="noopener">
+            <span aria-hidden="true">←</span> Vitrinə qayıt
+          </a>
+          <button type="button" class="foot-link foot-logout" id="logoutBtn">
+            Çıxış et <span aria-hidden="true">→</span>
+          </button>
+        </div>
+      </aside>
+
+      <div class="main-wrap">
+        <button type="button" class="mobile-menu-btn" id="mobileMenuBtn" aria-label="Menyu">
+          <span></span><span></span><span></span>
+        </button>
+
+        <!-- Overview -->
+        <section class="view is-active" id="view-overview" data-view="overview">
+          <header class="page-head">
+            <h1>Mağaza İcmalı</h1>
+            <p class="page-sub">Stok, status və vitrin linkinə qısa baxış.</p>
+          </header>
+
+          <div class="kpi-grid" id="kpiGrid">
+            <article class="kpi-card">
+              <div class="kpi-icon kpi-amber" aria-hidden="true">▣</div>
+              <div>
+                <div class="kpi-label">Cəmi məhsul</div>
+                <div class="kpi-value" id="kpiTotal">0</div>
+              </div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-icon kpi-green" aria-hidden="true">✓</div>
+              <div>
+                <div class="kpi-label">Aktiv</div>
+                <div class="kpi-value" id="kpiActive">0</div>
+              </div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-icon kpi-muted" aria-hidden="true">⚙</div>
+              <div>
+                <div class="kpi-label">Qaralama</div>
+                <div class="kpi-value" id="kpiDraft">0</div>
+              </div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-icon kpi-warn" aria-hidden="true">!</div>
+              <div>
+                <div class="kpi-label">Yoxlamada</div>
+                <div class="kpi-value" id="kpiPending">0</div>
+              </div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-icon kpi-danger" aria-hidden="true">✕</div>
+              <div>
+                <div class="kpi-label">Rədd</div>
+                <div class="kpi-value" id="kpiRejected">0</div>
+              </div>
+            </article>
+          </div>
+
+          <section class="panel" id="vitrinLinkPanel">
+            <h2 class="panel-title">Virtual vitrin linki</h2>
+            <p class="panel-note" id="vitrinLinkNote">
+              Bu link müştərilərə göndərilir. Planınız vitrin olduqda dizaynlı mağaza səhifəsi açılır.
+            </p>
+            <div class="link-row" id="vitrinLinkRow">
+              <input type="text" id="vitrinLinkInput" readonly value="" />
+              <button type="button" class="btn btn-outline" id="copyVitrinBtn">Kopyala</button>
+              <a class="btn btn-accent" id="openVitrinBtn" href="#" target="_blank" rel="noopener"
+                >Vitrini aç</a
+              >
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head">
+              <h2 class="panel-title">Son əlavə edilənlər</h2>
+              <button type="button" class="btn btn-ghost small" data-nav="products">Hamısına bax</button>
+            </div>
+            <div class="recent-list" id="recentList"></div>
+            <div class="empty-inline" id="recentEmpty" hidden>Hələ məhsul yoxdur.</div>
+          </section>
+        </section>
+
+        <!-- Products -->
+        <section class="view" id="view-products" data-view="products" hidden>
+          <header class="page-head page-head-row">
+            <div>
+              <h1>Məhsullar</h1>
+              <p class="page-sub">
+                İnventarınızı idarə edin, yeni məhsullar əlavə edin və statusları izləyin.
+              </p>
+            </div>
+            <div class="page-actions">
+              <button type="button" class="btn btn-outline" id="openBulkBtn">
+                <span aria-hidden="true">↑</span> Toplu import
+              </button>
+              <button type="button" class="btn btn-accent" id="openNewProductBtn">
+                + Yeni məhsul
+              </button>
+            </div>
+          </header>
+
+          <div class="search-bar">
+            <span class="search-icon" aria-hidden="true">⌕</span>
+            <input
+              type="search"
+              id="productSearch"
+              placeholder="Məhsul adı və ya SKU axtar..."
+              autocomplete="off"
+            />
+          </div>
+
+          <p class="error" id="productsError" role="alert"></p>
+
+          <div class="table-card">
+            <div class="table-wrap">
+              <table class="data-table" id="productsTable">
+                <thead>
+                  <tr>
+                    <th>Məhsul</th>
+                    <th>Kateqoriya</th>
+                    <th>Qiymət</th>
+                    <th>Status</th>
+                    <th>Sınama / QR</th>
+                    <th>Əməliyyat</th>
+                  </tr>
+                </thead>
+                <tbody id="productsBody"></tbody>
+              </table>
+            </div>
+            <div class="empty-state" id="productsEmpty" hidden>
+              <p class="empty-title">Məhsul siyahısı boşdur</p>
+              <p class="muted">«Yeni məhsul» ilə stok göndərin — admin təsdiqindən sonra canlı olar.</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- Store settings -->
+        <section class="view" id="view-settings" data-view="settings" hidden>
+          <header class="page-head">
+            <h1>Mağaza məlumatları</h1>
+            <p class="page-sub">Loqo, əlaqə və vitrin dizaynını yeniləyin.</p>
+          </header>
+
+          <section class="panel">
+            <h2 class="section-kicker">Mağaza loqosu</h2>
+            <div class="logo-row">
+              <div class="logo-preview" id="logoPreview">
+                <span id="logoPreviewFallback">V</span>
+                <img id="logoPreviewImg" alt="" hidden />
+              </div>
+              <div class="logo-meta">
+                <p class="muted">
+                  JPG və ya PNG URL. Tövsiyə: kvadrat, minimum 256×256 px. (Fayl yükləmə tezliklə.)
+                </p>
+                <label class="field">
+                  Loqo URL
+                  <input type="url" id="logoUrlInput" placeholder="https://..." />
+                </label>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-accent small" id="applyLogoBtn">
+                    Loqonu tətbiq et
+                  </button>
+                  <button type="button" class="btn btn-outline small" id="clearLogoBtn">
+                    Loqonu sil
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel">
+            <h2 class="section-kicker">Əlaqə və hesab</h2>
+            <p class="panel-note">
+              Sifariş və müştəri mesajları üçün WhatsApp saxlanılır. «Al» düyməsi sınama ekranında CTA
+              göstərir.
+            </p>
+            <div class="form-grid">
+              <label class="field">
+                WhatsApp (ölkə kodu ilə)
+                <input type="text" id="whatsappInput" placeholder="994501234567" inputmode="tel" />
+              </label>
+              <label class="field toggle-field">
+                <span>«Al» düyməsi aktiv</span>
+                <label class="switch">
+                  <input type="checkbox" id="buyEnabledToggle" />
+                  <span class="switch-ui"></span>
+                </label>
+              </label>
+            </div>
+          </section>
+
+          <section class="panel">
+            <h2 class="section-kicker">Vitrin məlumatları</h2>
+            <div class="form-grid">
+              <label class="field full">
+                Mağaza adı
+                <input type="text" id="storeNameInput" placeholder="Demo Watch Vitrin" />
+              </label>
+              <label class="field full">
+                Haqqında / tagline
+                <textarea id="taglineInput" rows="3" placeholder="Online saat vitrini"></textarea>
+              </label>
+              <label class="field">
+                Instagram
+                <input type="text" id="instagramInput" placeholder="https://instagram.com/..." />
+              </label>
+              <label class="field">
+                Veb-sayt
+                <input type="url" id="websiteInput" placeholder="https://..." />
+              </label>
+            </div>
+          </section>
+
+          <section class="panel" id="themePanel">
+            <h2 class="section-kicker">VİTRİN DİZAYNI</h2>
+            <p class="panel-note">
+              İctimai vitrinin rəngi, fontu və hero fonu. Dəyişikliklər mağaza profilində saxlanılır;
+              vitrin səhifəsi sonradan oxuya bilər.
+            </p>
+
+            <div class="field-label">Skin / tema</div>
+            <div class="skin-pills" id="skinPills" role="group" aria-label="Tema">
+              <button type="button" class="skin-pill is-active" data-skin="minimal">Minimal</button>
+              <button type="button" class="skin-pill skin-dark" data-skin="dark">Dark</button>
+              <button type="button" class="skin-pill skin-ink" data-skin="ink">Ink</button>
+              <button type="button" class="skin-pill skin-blush" data-skin="blush">Blush</button>
+            </div>
+
+            <div class="form-grid color-grid">
+              <label class="field">
+                Fon rəngi
+                <div class="color-field">
+                  <input type="color" id="themeBgPicker" value="#ffffff" />
+                  <input type="text" id="themeBg" value="#ffffff" />
+                </div>
+              </label>
+              <label class="field">
+                Kart rəngi
+                <div class="color-field">
+                  <input type="color" id="themeCardPicker" value="#ffffff" />
+                  <input type="text" id="themeCard" value="#ffffff" />
+                </div>
+              </label>
+              <label class="field">
+                Yazı rəngi
+                <div class="color-field">
+                  <input type="color" id="themeTextPicker" value="#111111" />
+                  <input type="text" id="themeText" value="#111111" />
+                </div>
+              </label>
+              <label class="field">
+                Accent
+                <div class="color-field">
+                  <input type="color" id="themeAccentPicker" value="#bfd630" />
+                  <input type="text" id="themeAccent" value="#bfd630" />
+                </div>
+              </label>
+            </div>
+
+            <div class="form-grid">
+              <label class="field">
+                Font
+                <select id="themeFont">
+                  <option value="Manrope">Manrope</option>
+                  <option value="Space Grotesk">Space Grotesk</option>
+                  <option value="Inter">Inter</option>
+                  <option value="DM Sans">DM Sans</option>
+                </select>
+              </label>
+              <label class="field">
+                Hero overlay (<span id="overlayLabel">85%</span>)
+                <input type="range" id="themeOverlay" min="0" max="100" value="85" />
+              </label>
+              <label class="field full">
+                Hero fon URL (şəkil / GIF)
+                <input type="url" id="themeHeroUrl" placeholder="https://...jpg" />
+              </label>
+            </div>
+          </section>
+
+          <div class="settings-save-bar">
+            <p class="error" id="settingsError" role="alert"></p>
+            <button type="button" class="btn btn-accent" id="saveSettingsBtn">Yadda saxla</button>
+          </div>
+        </section>
+
+        <!-- Orders stub -->
+        <section class="view" id="view-orders" data-view="orders" hidden>
+          <header class="page-head page-head-row">
+            <div>
+              <div class="eyebrow"><span class="dot-accent"></span> MAĞAZA ƏMƏLİYYATLARI</div>
+              <h1>Sifarişlər</h1>
+            </div>
+            <p class="page-sub orders-note">
+              Sifariş təsdiqi və kuryer inteqrasiyası tezliklə. Hazırda boş shell.
+            </p>
+          </header>
+
+          <div class="kpi-grid kpi-3">
+            <article class="kpi-card">
+              <div class="kpi-label">Açıq sifarişlər</div>
+              <div class="kpi-value">0</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">Ümumi sifariş</div>
+              <div class="kpi-value">0</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">Qazanc</div>
+              <div class="kpi-value">0.00 AZN</div>
+            </article>
+          </div>
+
+          <div class="tab-pills">
+            <button type="button" class="tab-pill is-active">Aktiv</button>
+            <button type="button" class="tab-pill" disabled>Tamamlanmış — 0</button>
+          </div>
+
+          <div class="empty-state panel">
+            <div class="empty-icon" aria-hidden="true">▢</div>
+            <p class="empty-title">Aktiv sifariş yoxdur.</p>
+            <p class="muted">Yeni sifarişlər burada açıq şəkildə görünəcək.</p>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <!-- New product modal -->
+    <div class="modal-backdrop" id="productModal" hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="productModalTitle">
+        <div class="modal-head">
+          <h2 id="productModalTitle">Yeni məhsul əlavə et</h2>
+          <button type="button" class="icon-btn" data-close="productModal" aria-label="Bağla">
+            ×
+          </button>
+        </div>
+        <div class="modal-body">
+          <div class="hint-box">
+            <strong>Şəkil tələbləri (saat / məhsul)</strong>
+            <p>
+              Ən azı bir aydın məhsul şəkli lazımdır. Bir neçə bucaq (ön, yan, detallar) əlavə edə
+              bilərsiniz — saxlandıqdan sonra admin növbəsinə düşür və təsdiqdən sonra VTO/vitrinə
+              çıxır.
+            </p>
+            <ul>
+              <li>Təmiz fon, yaxşı işıq; məhsul kadrda aydın görünsün.</li>
+              <li>JPG / JPEG / PNG. Tövsiyə: minimum ~1000 px.</li>
+              <li>Maksimum 8 şəkil, hər biri 12 MB-dək.</li>
+            </ul>
+          </div>
+
+          <form id="uploadForm" class="upload-form">
+            <label class="field">
+              Məhsul adı
+              <input type="text" id="prodName" name="name" required placeholder="Mes: Classic 40" />
+            </label>
+            <div class="form-grid">
+              <label class="field">
+                SKU <span class="muted">(opsional)</span>
+                <input type="text" id="prodSku" name="sku" placeholder="auto" />
+              </label>
+              <label class="field">
+                Kateqoriya
+                <select id="prodCategory" name="category">
+                  <option value="saat" selected>Saat</option>
+                  <option value="eynek">Eynək</option>
+                  <option value="other">Digər</option>
+                </select>
+              </label>
+              <label class="field">
+                Qiymət (AZN) <span class="muted">(opsional)</span>
+                <input type="text" id="prodPrice" name="price" placeholder="299" inputmode="decimal" />
+              </label>
+              <label class="field">
+                Məhsul linki <span class="muted">(opsional)</span>
+                <input type="url" id="prodUrl" name="productUrl" placeholder="https://..." />
+              </label>
+            </div>
+            <label class="field">
+              Şəkillər
+              <input type="file" id="prodPhotos" name="photos" accept="image/*" multiple required />
+            </label>
+            <div class="photo-preview-row" id="photoPreviewRow"></div>
+            <p class="error" id="uploadError" role="alert"></p>
+          </form>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-outline" data-close="productModal">Lağv et</button>
+          <button type="submit" form="uploadForm" class="btn btn-accent" id="uploadBtn">
+            Əlavə et
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bulk import modal (stub / tezliklə) -->
+    <div class="modal-backdrop" id="bulkModal" hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="bulkModalTitle">
+        <div class="modal-head">
+          <h2 id="bulkModalTitle">Toplu məhsul əlavə et</h2>
+          <button type="button" class="icon-btn" data-close="bulkModal" aria-label="Bağla">×</button>
+        </div>
+        <div class="modal-body">
+          <p>
+            Excel (.xlsx), CSV və ya Google Sheets ilə bir neçə məhsulu eyni anda əlavə etmək üçün
+            toplu import tezliklə aktiv olacaq. Hər sətir ayrı məhsul olacaq; şəkillər URL və ya
+            yüklənmiş fayllarla bağlanacaq.
+          </p>
+          <div class="btn-row">
+            <button type="button" class="btn btn-outline" disabled>Nümunə CSV yüklə</button>
+            <button type="button" class="btn btn-accent" disabled>Fayl seç (CSV / Excel)</button>
+          </div>
+          <label class="field" style="margin-top: 16px">
+            Google Sheets linki
+            <div class="inline-input">
+              <input
+                type="url"
+                placeholder="https://docs.google.com/spreadsheets/d/..."
+                disabled
+              />
+              <button type="button" class="btn btn-outline small" disabled>Yüklə</button>
+            </div>
+          </label>
+          <p class="muted" style="margin-top: 8px">
+            Hazırda tək məhsul üçün «Yeni məhsul» modalından çoxlu şəkil yükləyə bilərsiniz.
+          </p>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-outline" data-close="bulkModal">Bağla</button>
+          <button type="button" class="btn btn-accent" disabled>0 məhsulu import et</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>

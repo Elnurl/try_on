@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import io
 import json
 import os
 import re
@@ -166,6 +167,197 @@ def store_for_key(key: str) -> str | None:
     return None
 
 
+PARTNER_PLANS = frozenset({"vto", "vitrin"})
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,47}$")
+PARTNER_TOKEN_TTL = 7 * 24 * 3600
+
+
+def valid_public_slug(value: str) -> bool:
+    return bool(SLUG_RE.match(value or ""))
+
+
+def _hash_password(password: str) -> str:
+    return hashlib.sha256(password.encode()).hexdigest()
+
+
+def set_partner_credentials(
+    store_id: str,
+    password: str,
+    plan: str = "vto",
+    public_slug: str = "",
+) -> dict:
+    """Set partner portal password, plan (vto|vitrin), and optional publicSlug."""
+    plan = (plan or "vto").strip().lower()
+    if plan not in PARTNER_PLANS:
+        raise ValueError("Plan yalnız 'vto' və ya 'vitrin' ola bilər.")
+    if not password or len(password) < 6:
+        raise ValueError("Partner parolu ən azı 6 simvol olmalıdır.")
+    slug = (public_slug or store_id).strip().lower()
+    if not valid_public_slug(slug):
+        raise ValueError("Slug: kiçik hərf, rəqəm və '-' (2-48 simvol).")
+    with _lock:
+        stores = _read_stores()
+        if store_id not in stores:
+            raise KeyError(store_id)
+        for sid, other in stores.items():
+            if sid != store_id and (other.get("publicSlug") or "").lower() == slug:
+                raise ValueError("Bu slug artıq istifadə olunur.")
+        stores[store_id]["partnerPasswordHash"] = _hash_password(password)
+        stores[store_id]["plan"] = plan
+        stores[store_id]["publicSlug"] = slug
+        _write_stores(stores)
+    return partner_profile(store_id)  # type: ignore[return-value]
+
+
+def _normalize_theme(raw: dict | None) -> dict:
+    """Clamp vitrin theme JSON to known keys with safe string values."""
+    src = raw if isinstance(raw, dict) else {}
+    skin = str(src.get("skin") or "minimal").strip().lower()
+    if skin not in ("minimal", "dark", "ink", "blush"):
+        skin = "minimal"
+    font = str(src.get("font") or "Manrope").strip()[:64] or "Manrope"
+    try:
+        overlay = float(src.get("heroOverlay", 0.85))
+    except (TypeError, ValueError):
+        overlay = 0.85
+    overlay = max(0.0, min(1.0, overlay))
+
+    def _color(key: str, default: str) -> str:
+        val = str(src.get(key) or default).strip()
+        if not val.startswith("#"):
+            val = f"#{val}" if val else default
+        return val[:32]
+
+    return {
+        "skin": skin,
+        "bg": _color("bg", "#ffffff"),
+        "card": _color("card", "#ffffff"),
+        "text": _color("text", "#111111"),
+        "accent": _color("accent", "#bfd630"),
+        "font": font,
+        "heroOverlay": overlay,
+        "heroUrl": str(src.get("heroUrl") or "").strip()[:500],
+    }
+
+
+def partner_profile(store_id: str) -> dict | None:
+    """Public partner fields for a store (None if store missing)."""
+    store = _read_stores().get(store_id)
+    if not store:
+        return None
+    plan = store.get("plan") or "vto"
+    # buyEnabled defaults false (VTO-only). Explicit true, or vitrin demo opt-in.
+    buy = store.get("buyEnabled")
+    if buy is None:
+        buy = False
+    return {
+        "storeId": store_id,
+        "name": store.get("name", store_id),
+        "plan": plan,
+        "slug": store.get("publicSlug") or store_id,
+        "hasPartnerLogin": bool(store.get("partnerPasswordHash")),
+        "buyEnabled": bool(buy),
+        "whatsapp": (store.get("whatsapp") or "").strip(),
+        "tagline": (store.get("tagline") or "").strip(),
+        "logoUrl": (store.get("logoUrl") or "").strip(),
+        "instagram": (store.get("instagram") or "").strip(),
+        "website": (store.get("website") or "").strip(),
+        "theme": _normalize_theme(store.get("theme")),
+    }
+
+
+def set_store_commerce(
+    store_id: str,
+    *,
+    buy_enabled: bool | None = None,
+    whatsapp: str | None = None,
+    name: str | None = None,
+    tagline: str | None = None,
+    logo_url: str | None = None,
+    instagram: str | None = None,
+    website: str | None = None,
+    theme: dict | None = None,
+) -> dict:
+    """Update shopper commerce flags and optional vitrin profile fields."""
+    with _lock:
+        stores = _read_stores()
+        if store_id not in stores:
+            raise KeyError(store_id)
+        if buy_enabled is not None:
+            stores[store_id]["buyEnabled"] = bool(buy_enabled)
+        if whatsapp is not None:
+            stores[store_id]["whatsapp"] = "".join(ch for ch in whatsapp if ch.isdigit())
+        if name is not None:
+            cleaned = (name or "").strip()[:120]
+            if cleaned:
+                stores[store_id]["name"] = cleaned
+        if tagline is not None:
+            stores[store_id]["tagline"] = (tagline or "").strip()[:240]
+        if logo_url is not None:
+            stores[store_id]["logoUrl"] = (logo_url or "").strip()[:500]
+        if instagram is not None:
+            stores[store_id]["instagram"] = (instagram or "").strip()[:240]
+        if website is not None:
+            stores[store_id]["website"] = (website or "").strip()[:240]
+        if theme is not None:
+            stores[store_id]["theme"] = _normalize_theme(theme)
+        _write_stores(stores)
+    return partner_profile(store_id)  # type: ignore[return-value]
+
+
+def verify_partner_password(store_id: str, password: str) -> bool:
+    store = _read_stores().get(store_id) or {}
+    digest = store.get("partnerPasswordHash") or ""
+    if not digest or not password:
+        return False
+    return hmac.compare_digest(digest, _hash_password(password))
+
+
+def store_id_for_slug(slug: str) -> str | None:
+    slug = (slug or "").strip().lower()
+    if not slug:
+        return None
+    for sid, store in _read_stores().items():
+        if (store.get("publicSlug") or sid).lower() == slug:
+            return sid
+    return None
+
+
+def issue_partner_token(store_id: str, ttl: int = PARTNER_TOKEN_TTL) -> str:
+    payload = json.dumps(
+        {"t": "partner", "s": store_id, "e": int(time.time()) + ttl},
+        separators=(",", ":"),
+    ).encode()
+    sig = hmac.new(_secret(), payload, hashlib.sha256).digest()[:18]
+    return (
+        base64.urlsafe_b64encode(payload).decode().rstrip("=")
+        + "."
+        + base64.urlsafe_b64encode(sig).decode().rstrip("=")
+    )
+
+
+def read_partner_token(token: str) -> str | None:
+    """Return store_id if partner session token is valid."""
+    try:
+        body, sig = token.split(".", 1)
+        payload = base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))
+        given = base64.urlsafe_b64decode(sig + "=" * (-len(sig) % 4))
+    except Exception:  # noqa: BLE001
+        return None
+    if not hmac.compare_digest(hmac.new(_secret(), payload, hashlib.sha256).digest()[:18], given):
+        return None
+    data = json.loads(payload)
+    if data.get("t") != "partner" or data.get("e", 0) < time.time():
+        return None
+    store_id = data.get("s", "")
+    if not get_store(store_id):
+        return None
+    store = _read_stores().get(store_id) or {}
+    if not store.get("partnerPasswordHash"):
+        return None
+    return store_id
+
+
 def issue_upload_token(store_id: str, seller: str = "", ttl: int = 3600) -> str:
     payload = json.dumps({"s": store_id, "u": seller, "e": int(time.time()) + ttl}, separators=(",", ":")).encode()
     sig = hmac.new(_secret(), payload, hashlib.sha256).digest()[:18]
@@ -295,17 +487,193 @@ def get_product(store_id: str, sku: str) -> dict | None:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def list_products(store_id: str) -> list[dict]:
+PRODUCT_STATUSES = frozenset({"pending", "approved", "rejected"})
+
+
+def product_status(manifest: dict | None) -> str:
+    """Normalize status. Legacy manifests without status are treated as approved (live)."""
+    if not manifest:
+        return "pending"
+    status = (manifest.get("status") or "").strip().lower()
+    if status in PRODUCT_STATUSES:
+        return status
+    return "approved"
+
+
+def product_has_model(store_id: str, sku: str, manifest: dict | None = None) -> bool:
+    folder = product_dir(store_id, sku)
+    if (folder / "model.glb").exists():
+        return True
+    m = manifest if manifest is not None else get_product(store_id, sku)
+    return bool(m and (m.get("type") == "glb" or m.get("autoGlb")))
+
+
+def list_products(store_id: str, status: str | None = None) -> list[dict]:
     root = PRODUCTS / store_id
     if not root.exists():
         return []
     items = []
+    want = (status or "").strip().lower() or None
+    if want and want not in PRODUCT_STATUSES:
+        raise ValueError("status yalnız pending, approved və ya rejected ola bilər.")
     for path in root.glob("*/manifest.json"):
         if path.parent.name.startswith("."):
             continue
-        items.append(json.loads(path.read_text(encoding="utf-8")))
+        m = json.loads(path.read_text(encoding="utf-8"))
+        if want and product_status(m) != want:
+            continue
+        items.append(m)
     items.sort(key=lambda m: m.get("updatedAt", 0), reverse=True)
     return items
+
+
+def list_all_products(status: str | None = None) -> list[dict]:
+    """Admin queue: products across all stores, optionally filtered by status."""
+    if not PRODUCTS.exists():
+        return []
+    want = (status or "").strip().lower() or None
+    if want and want not in PRODUCT_STATUSES:
+        raise ValueError("status yalnız pending, approved və ya rejected ola bilər.")
+    items: list[dict] = []
+    for store_root in PRODUCTS.iterdir():
+        if not store_root.is_dir() or store_root.name.startswith("."):
+            continue
+        for path in store_root.glob("*/manifest.json"):
+            if path.parent.name.startswith("."):
+                continue
+            m = json.loads(path.read_text(encoding="utf-8"))
+            if want and product_status(m) != want:
+                continue
+            items.append(m)
+    items.sort(key=lambda m: (m.get("createdAt") or m.get("updatedAt") or 0), reverse=True)
+    return items
+
+
+def _write_manifest(folder: Path, manifest: dict) -> dict:
+    path = folder / "manifest.json"
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+    return manifest
+
+
+def _thumb_from_image_bytes(data: bytes) -> Image.Image:
+    img = Image.open(io.BytesIO(data)).convert("RGBA")
+    thumb = img.copy()
+    thumb.thumbnail((480, 480), Image.LANCZOS)
+    return thumb
+
+
+def save_partner_submission(
+    store_id: str,
+    sku: str,
+    *,
+    name: str,
+    category: str = "saat",
+    price: float | None = None,
+    product_url: str = "",
+    photos: list[bytes],
+) -> dict:
+    """Seller stock upload: photos + meta, status=pending (not live until admin approves)."""
+    if not photos:
+        raise ValueError("Ən azı bir şəkil lazımdır.")
+    category = (category or "saat").strip().lower() or "saat"
+    if category not in ("saat", "eynek", "other"):
+        category = "saat"
+    folder = product_dir(store_id, sku)
+    tmp = folder.with_name(f".{sku}.tmp")
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True, exist_ok=True)
+
+    photo_names: list[str] = []
+    for i, data in enumerate(photos):
+        key = f"stock{i}"
+        (tmp / f"photo-{key}.jpg").write_bytes(data)
+        photo_names.append(key)
+
+    try:
+        thumb = _thumb_from_image_bytes(photos[0])
+    except Exception:  # noqa: BLE001
+        thumb = Image.new("RGBA", (480, 240), (245, 242, 236, 255))
+    thumb.thumbnail((480, 240), Image.LANCZOS)
+    thumb.save(tmp / "thumb.png", "PNG", optimize=True)
+
+    now = int(time.time())
+    manifest: dict = {
+        "version": 1,
+        "store": store_id,
+        "sku": sku,
+        "name": (name or sku).strip() or sku,
+        "category": category,
+        "status": "pending",
+        "photos": photo_names,
+        "createdAt": now,
+        "updatedAt": now,
+        "source": "partner",
+    }
+    if price is not None:
+        manifest["price"] = float(price)
+    if product_url:
+        manifest["productUrl"] = product_url.strip()
+
+    (tmp / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    with _lock:
+        if folder.exists():
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise ValueError("Bu SKU artıq mövcuddur.")
+        tmp.replace(folder)
+    return manifest
+
+
+def update_product_manifest(store_id: str, sku: str, updates: dict) -> dict | None:
+    folder = product_dir(store_id, sku)
+    path = folder / "manifest.json"
+    if not path.exists():
+        return None
+    with _lock:
+        m = json.loads(path.read_text(encoding="utf-8"))
+        m.update(updates)
+        m["updatedAt"] = int(time.time())
+        return _write_manifest(folder, m)
+
+
+def attach_product_glb(store_id: str, sku: str, glb_bytes: bytes) -> dict | None:
+    if len(glb_bytes) < 20 or glb_bytes[:4] != b"glTF":
+        raise ValueError("Fayl etibarlı 3D .glb modeli deyil.")
+    folder = product_dir(store_id, sku)
+    path = folder / "manifest.json"
+    if not path.exists():
+        return None
+    with _lock:
+        (folder / "model.glb").write_bytes(glb_bytes)
+        m = json.loads(path.read_text(encoding="utf-8"))
+        m["type"] = "glb"
+        m["updatedAt"] = int(time.time())
+        return _write_manifest(folder, m)
+
+
+def approve_partner_product(store_id: str, sku: str, glb_bytes: bytes | None = None) -> dict | None:
+    if glb_bytes:
+        attach_product_glb(store_id, sku, glb_bytes)
+    now = int(time.time())
+    return update_product_manifest(
+        store_id,
+        sku,
+        {"status": "approved", "reviewedAt": now, "rejectReason": ""},
+    )
+
+
+def reject_partner_product(store_id: str, sku: str, reason: str = "") -> dict | None:
+    now = int(time.time())
+    return update_product_manifest(
+        store_id,
+        sku,
+        {
+            "status": "rejected",
+            "reviewedAt": now,
+            "rejectReason": (reason or "").strip()[:500],
+        },
+    )
 
 
 def set_render_mode(store_id: str, sku: str, render_mode: str) -> dict | None:

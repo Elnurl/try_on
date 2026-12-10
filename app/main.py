@@ -25,6 +25,7 @@ from starlette.concurrency import run_in_threadpool  # noqa: E402
 from app.anywear import AnywearError, create_live  # noqa: E402
 from app.auth import caller, require_admin  # noqa: E402
 from app import anywear, ikawn  # noqa: E402
+from app.partners import router as partners_router, seed_partner_demo  # noqa: E402
 from app.analytics import log_tryon, store_analytics  # noqa: E402
 from app import pair as mirror_pair  # noqa: E402
 from app.orders import create_order, get_order, mark_paid, public_order, valid_order_id  # noqa: E402
@@ -61,6 +62,7 @@ from app.storage import (  # noqa: E402
     list_products,
     list_stores,
     live_budget_seconds,
+    partner_profile,
     product_dir,
     rotate_key,
     set_store_live_budget,
@@ -78,7 +80,7 @@ DEMO = ROOT / "demo"
 MAX_UPLOAD = 15 * 1024 * 1024
 MAX_GLB = 50 * 1024 * 1024
 ASSET_FILE_RE = re.compile(
-    r"^(front|thumb)\.png$|^model\.glb$|^photo-(front|left|right)\.jpg$|^temple-(cut-)?(left|right)\.png$"
+    r"^(front|thumb)\.png$|^model\.glb$|^photo-[A-Za-z0-9_-]+\.jpe?g$|^temple-(cut-)?(left|right)\.png$"
 )
 
 mimetypes.add_type("application/javascript", ".mjs")
@@ -90,10 +92,11 @@ app = FastAPI(title="Eynek VTO", version="2.0.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
+app.include_router(partners_router)
 
 
 @app.middleware("http")
@@ -142,6 +145,10 @@ def rebuild_outdated() -> None:
 def seed_demo() -> None:
     ensure_store("demo", "Demo")
     ensure_store("eynek-store", "eynek.store", os.environ.get("VTO_EYNEK_STORE_KEY", "").strip())
+    try:
+        seed_partner_demo()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Partner demo seed failed: %s", exc)
     current = get_product("demo", "ql2009-c1")
     if current and current.get("pipeline") == PIPELINE_VERSION:
         return
@@ -211,11 +218,17 @@ def embed():
     return page("embed.html")
 
 
+@app.get("/embed/watch", include_in_schema=False)
+@app.get("/try/watch", include_in_schema=False)
+def embed_watch():
+    """Shopper-only watch try-on (no admin GLB / setup sidebar)."""
+    return page("embed-watch.html")
+
+
 @app.get("/watch", include_in_schema=False)
 def watch_vto():
     """Standalone wrist VTO lab (outside eyewear pipeline)."""
     return FileResponse(STATIC / "watch-vto" / "index.html", headers={"Cache-Control": "no-cache"})
-
 
 @app.get("/studio", include_in_schema=False)
 def studio():
@@ -434,6 +447,13 @@ def admin_stores():
             s["garments"] = len(list_garments(s["id"]))
         except Exception:  # noqa: BLE001
             s["garments"] = 0
+        profile = partner_profile(s["id"]) or {}
+        s["plan"] = profile.get("plan") or "vto"
+        s["slug"] = profile.get("slug") or s["id"]
+        s["hasPartnerLogin"] = bool(profile.get("hasPartnerLogin"))
+        s["buyEnabled"] = bool(profile.get("buyEnabled"))
+        s["whatsapp"] = profile.get("whatsapp") or ""
+        s["tagline"] = profile.get("tagline") or ""
     return {"stores": stores}
 
 

@@ -1,0 +1,621 @@
+/* VİTRİN marketplace admin */
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const PASS_KEY = "vitrin-admin";
+  const TAB_KEY = "vitrin-admin-tab";
+  const INQUIRY_KEY = "vitrin-admin-inquiries";
+
+  const MONTHS_AZ = [
+    "yanvar",
+    "fevral",
+    "mart",
+    "aprel",
+    "may",
+    "iyun",
+    "iyul",
+    "avqust",
+    "sentyabr",
+    "oktyabr",
+    "noyabr",
+    "dekabr",
+  ];
+
+  let password = sessionStorage.getItem(PASS_KEY) || "";
+  let storesCache = [];
+  let pendingCache = [];
+  let decisionCache = [];
+  let userFilter = "all";
+
+  const NAVS = ["stores", "products", "users", "subs", "analytics", "orders", "tools"];
+
+  async function api(path, opts = {}) {
+    const isForm = typeof FormData !== "undefined" && opts.body instanceof FormData;
+    const headers = {
+      "X-Admin-Password": password,
+      ...(opts.headers || {}),
+    };
+    if (!isForm && opts.body != null && !headers["Content-Type"]) {
+      headers["Content-Type"] = "application/json";
+    }
+    const res = await fetch(path, { ...opts, headers });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Xəta");
+    return data;
+  }
+
+  function esc(s) {
+    return String(s ?? "").replace(/[&<>"']/g, (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+    );
+  }
+
+  function money(n) {
+    return `${Number(n || 0)
+      .toFixed(2)
+      .replace(/\.00$/, "")} AZN`;
+  }
+
+  function fmtDate(ts) {
+    if (!ts) return "—";
+    const d = new Date(typeof ts === "number" && ts < 1e12 ? ts * 1000 : ts);
+    if (Number.isNaN(d.getTime())) return "—";
+    const day = d.getDate();
+    const mon = MONTHS_AZ[d.getMonth()];
+    const year = d.getFullYear();
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mm = String(d.getMinutes()).padStart(2, "0");
+    return `${day} ${mon} ${year}, ${hh}:${mm}`;
+  }
+
+  function showSecret(el, lines) {
+    el.hidden = false;
+    el.textContent = lines.join("\n");
+    el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  function setNav(name) {
+    if (!NAVS.includes(name)) name = "stores";
+    document.querySelectorAll(".nav-item[data-nav]").forEach((b) => {
+      b.classList.toggle("is-active", b.dataset.nav === name);
+    });
+    document.querySelectorAll(".view[data-view]").forEach((v) => {
+      v.hidden = v.dataset.view !== name;
+    });
+    try {
+      localStorage.setItem(TAB_KEY, name);
+    } catch (_) {}
+    closeMobile();
+    if (name === "products") loadProducts().catch((e) => ($("productsError").textContent = e.message));
+    if (name === "analytics") loadAnalytics().catch(() => {});
+    if (name === "users") renderUsers();
+    if (name === "stores") renderStores();
+    if (name === "tools") renderToolsStores();
+  }
+
+  function openMobile() {
+    $("sidebar").classList.add("is-open");
+    $("sidebarBackdrop").hidden = false;
+  }
+
+  function closeMobile() {
+    $("sidebar").classList.remove("is-open");
+    $("sidebarBackdrop").hidden = true;
+  }
+
+  /* ——— Stores / satıcı müraciətləri ——— */
+  async function loadStores() {
+    const data = await api("/v1/admin/stores");
+    storesCache = data.stores || [];
+    const waiting = storesCache.filter((s) => !s.hasPartnerLogin).length;
+    const countEl = $("navStoresCount");
+    if (waiting > 0) {
+      countEl.hidden = false;
+      countEl.textContent = String(waiting);
+    } else {
+      countEl.hidden = true;
+    }
+    $("storesSectionCount").textContent = `(${storesCache.length})`;
+    renderStores();
+    renderToolsStores();
+  }
+
+  function renderStores() {
+    const root = $("storesList");
+    if (!storesCache.length) {
+      root.innerHTML = `<div class="empty-state">Hələ mağaza yoxdur. Aşağıdan yaradın.</div>`;
+      return;
+    }
+    root.innerHTML = storesCache
+      .map((s, i) => {
+        const ready = !!s.hasPartnerLogin;
+        const status = ready
+          ? `<span class="status-pill status-ok"><span class="dot"></span>Təsdiqləndi</span>`
+          : `<span class="status-pill status-wait"><span class="dot"></span>Partner gözləyir</span>`;
+        const created = s.created ? fmtDate(s.created) : "";
+        return `<article class="app-card" data-store-idx="${i}">
+          <div class="app-card-top">
+            <h3 class="app-card-title">${esc(s.name || s.id)}</h3>
+            ${status}
+          </div>
+          <div class="app-card-meta">
+            <span><code>${esc(s.id)}</code></span>
+            <span>Plan: <b>${esc(s.plan || "vto")}</b></span>
+            <span>Slug: <b>${esc(s.slug || s.id)}</b></span>
+            ${created ? `<span>${esc(created)}</span>` : ""}
+            ${ready ? "" : `<span class="status-wait">Yeni</span>`}
+          </div>
+          <dl class="app-card-grid">
+            <div><dt>SKU / məhsul</dt><dd>${s.products ?? 0}</dd></div>
+            <div><dt>Geyim</dt><dd>${s.garments ?? 0}</dd></div>
+            <div><dt>Alış</dt><dd>${s.buyEnabled ? "Açıq" : "Bağlı"}</dd></div>
+            <div><dt>Vitrin</dt><dd><a href="/s/${encodeURIComponent(s.slug || s.id)}" target="_blank">/s/${esc(s.slug || s.id)}</a></dd></div>
+          </dl>
+          <form class="form-grid partner-form" data-partner="${esc(s.id)}">
+            <label class="field">Partner parolu<input type="password" name="password" minlength="6" placeholder="min. 6 simvol" required /></label>
+            <label class="field">Plan
+              <select name="plan">
+                <option value="vto"${s.plan === "vto" ? " selected" : ""}>vto</option>
+                <option value="vitrin"${s.plan === "vitrin" ? " selected" : ""}>vitrin</option>
+              </select>
+            </label>
+            <label class="field">İctimai slug<input type="text" name="publicSlug" value="${esc(s.slug || s.id)}" placeholder="${esc(s.id)}" /></label>
+            <div class="full btn-row">
+              <button class="btn small" type="submit">Partner təyin et</button>
+              <button class="btn btn-outline small" type="button" data-key="${esc(s.id)}">API açarı</button>
+              <button class="btn btn-ghost small" type="button" data-link="${esc(s.id)}">Studio link</button>
+              <a class="btn btn-ghost small" href="/partners" target="_blank">Partners</a>
+            </div>
+          </form>
+          <p class="error partner-err" hidden></p>
+          <p class="ok-msg partner-ok" hidden></p>
+        </article>`;
+      })
+      .join("");
+
+    root.querySelectorAll(".partner-form").forEach((form) => {
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const card = form.closest(".app-card");
+        const err = card.querySelector(".partner-err");
+        const ok = card.querySelector(".partner-ok");
+        err.hidden = true;
+        ok.hidden = true;
+        const fd = new FormData(form);
+        try {
+          await api(`/v1/admin/stores/${encodeURIComponent(form.dataset.partner)}/partner`, {
+            method: "POST",
+            body: JSON.stringify({
+              password: String(fd.get("password") || ""),
+              plan: String(fd.get("plan") || "vto"),
+              publicSlug: String(fd.get("publicSlug") || "").trim(),
+            }),
+          });
+          ok.textContent = "Partner məlumatları yadda saxlandı.";
+          ok.hidden = false;
+          form.querySelector('[name="password"]').value = "";
+          await loadStores();
+        } catch (ex) {
+          err.textContent = ex.message;
+          err.hidden = false;
+        }
+      });
+    });
+    bindStoreActions(root, $("secretBox"));
+  }
+
+  function bindStoreActions(root, secretEl) {
+    root.querySelectorAll("[data-key]").forEach((b) => {
+      b.onclick = async () => {
+        if (!confirm("Köhnə açar işləməyəcək. Davam?")) return;
+        const r = await api(`/v1/admin/stores/${b.dataset.key}/key`, { method: "POST" });
+        showSecret(secretEl, [
+          `Mağaza: ${r.id}`,
+          `API açarı: ${r.apiKey}`,
+          `Geyim panel: ${location.origin}/panel`,
+          `Güzgü: ${location.origin}/mirror?store=${r.id}`,
+          `Eynək studio: ${location.origin}/studio`,
+          `Embed: ${location.origin}/embed?store=${r.id}`,
+          `Partners: ${location.origin}/partners`,
+        ]);
+      };
+    });
+    root.querySelectorAll("[data-link]").forEach((b) => {
+      b.onclick = async () => {
+        const seller = prompt("Satıcının adı / ID (boş qala bilər):", "") ?? null;
+        if (seller === null) return;
+        const r = await api(`/v1/admin/stores/${b.dataset.link}/upload-link`, {
+          method: "POST",
+          body: JSON.stringify({ seller, ttl: 7 * 24 * 3600 }),
+        });
+        showSecret(secretEl, [`Eynək studio linki (7 gün):`, r.studioUrl]);
+      };
+    });
+  }
+
+  function renderToolsStores() {
+    const body = $("toolsStoresBody");
+    body.innerHTML =
+      storesCache
+        .map(
+          (s) => `<tr>
+          <td><code>${esc(s.id)}</code></td>
+          <td>${esc(s.name)}</td>
+          <td>${esc(s.plan || "vto")}</td>
+          <td style="text-align:right;white-space:nowrap">
+            <a class="btn small btn-ghost" href="/mirror?store=${encodeURIComponent(s.id)}" target="_blank">Güzgü</a>
+            <button class="btn small btn-outline" data-key="${esc(s.id)}">API açarı</button>
+            <button class="btn small btn-ghost" data-link="${esc(s.id)}">Studio link</button>
+          </td>
+        </tr>`,
+        )
+        .join("") || `<tr><td colspan="4" class="muted">Mağaza yoxdur</td></tr>`;
+    bindStoreActions(body, $("toolsSecretBox"));
+  }
+
+  async function createStore(form) {
+    const errEl = $("createStoreError");
+    errEl.textContent = "";
+    try {
+      const fd = new FormData(form);
+      const r = await api("/v1/admin/stores", {
+        method: "POST",
+        body: JSON.stringify({
+          id: String(fd.get("id") || "").trim(),
+          name: String(fd.get("name") || "").trim(),
+        }),
+      });
+      showSecret($("secretBox"), [
+        `Mağaza: ${r.id}`,
+        `API açarı: ${r.apiKey}`,
+        "",
+        `Sonra kart üzərindən partner parolu + plan (vto|vitrin) təyin edin.`,
+        `Partners: ${location.origin}/partners`,
+        `Vitrin: ${location.origin}/s/${r.id}`,
+      ]);
+      form.reset();
+      await loadStores();
+    } catch (err) {
+      errEl.textContent = err.message;
+    }
+  }
+
+  /* ——— Products ——— */
+  function statusAz(s) {
+    if (s === "pending") return "Gözləyir";
+    if (s === "approved") return "Təsdiqləndi";
+    if (s === "rejected") return "Rədd edildi";
+    return s || "—";
+  }
+
+  async function loadProducts() {
+    $("productsError").textContent = "";
+    const [pending, approved, rejected] = await Promise.all([
+      api("/v1/admin/partner-products?status=pending"),
+      api("/v1/admin/partner-products?status=approved"),
+      api("/v1/admin/partner-products?status=rejected"),
+    ]);
+    pendingCache = pending.products || [];
+    const decided = [...(approved.products || []), ...(rejected.products || [])];
+    decided.sort((a, b) => (b.reviewedAt || b.createdAt || 0) - (a.reviewedAt || a.createdAt || 0));
+    decisionCache = decided.slice(0, 40);
+
+    $("navProductsCount").textContent = String(pendingCache.length);
+    $("productsSectionCount").textContent = `(${pendingCache.length})`;
+    renderPending();
+    renderDecisionLog();
+  }
+
+  function renderPending() {
+    const root = $("pendingProducts");
+    if (!pendingCache.length) {
+      root.innerHTML = `<div class="empty-state">Açıq məhsul yoxlaması yoxdur</div>`;
+      return;
+    }
+    root.innerHTML = pendingCache
+      .map((p, i) => {
+        const thumb = p.thumbnail
+          ? `<img class="product-thumb" src="${esc(p.thumbnail)}" alt="" />`
+          : `<div class="product-thumb placeholder">Şəkil</div>`;
+        const photos = (p.photos || [])
+          .slice(0, 4)
+          .map(
+            (u) =>
+              `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="" /></a>`,
+          )
+          .join("");
+        return `<article class="product-card" data-idx="${i}">
+          ${thumb}
+          <div class="product-body">
+            <h3>${esc(p.name)}</h3>
+            <div class="product-sub">
+              ${esc(p.storeName || p.storeId)} · <code>${esc(p.sku)}</code>
+              ${p.category ? ` · ${esc(p.category)}` : ""}
+              ${p.price != null ? ` · ${esc(p.price)} AZN` : ""}
+              ${p.hasModel ? " · GLB var" : " · GLB yoxdur"}
+            </div>
+            ${photos ? `<div class="product-photos">${photos}</div>` : ""}
+            <div class="product-actions">
+              <label class="glb-field">GLB <input type="file" accept=".glb,model/gltf-binary" data-glb="${i}" /></label>
+              <button type="button" class="btn small btn-accent" data-approve="${i}">Təsdiq et</button>
+              <button type="button" class="btn small btn-outline" data-reject="${i}">Rədd</button>
+              <button type="button" class="btn small danger" data-remove="${i}">Sil</button>
+            </div>
+          </div>
+        </article>`;
+      })
+      .join("");
+
+    root.querySelectorAll("[data-approve]").forEach((b) => {
+      b.onclick = () => approveOne(Number(b.dataset.approve));
+    });
+    root.querySelectorAll("[data-reject]").forEach((b) => {
+      b.onclick = () => rejectOne(Number(b.dataset.reject));
+    });
+    root.querySelectorAll("[data-remove]").forEach((b) => {
+      b.onclick = () => removeOne(Number(b.dataset.remove));
+    });
+  }
+
+  function renderDecisionLog() {
+    const root = $("decisionLog");
+    if (!decisionCache.length) {
+      root.innerHTML = `<div class="empty-state">Hələ qərar yoxdur</div>`;
+      return;
+    }
+    root.innerHTML = decisionCache
+      .map((p) => {
+        const ok = p.status === "approved";
+        const pill = ok
+          ? `<span class="status-pill status-ok"><span class="dot"></span>Təsdiqləndi</span>`
+          : `<span class="status-pill status-bad"><span class="dot"></span>Rədd edildi</span>`;
+        const brand = p.storeName || p.storeId || "";
+        const price = p.price != null ? `${p.price} AZN` : "";
+        return `<div class="log-row">
+          <time>${esc(fmtDate(p.reviewedAt || p.createdAt))}</time>
+          <div>
+            <strong>${esc(p.name)}</strong>
+            <span class="muted">${esc(brand)}${price ? ` · ${esc(price)}` : ""} · ${esc(p.sku)}</span>
+            ${p.rejectReason ? `<div class="muted">${esc(p.rejectReason)}</div>` : ""}
+          </div>
+          ${pill}
+        </div>`;
+      })
+      .join("");
+  }
+
+  async function approveOne(idx) {
+    const p = pendingCache[idx];
+    if (!p) return;
+    $("productsError").textContent = "";
+    const fileInput = $("pendingProducts").querySelector(`input[data-glb="${idx}"]`);
+    const file = fileInput && fileInput.files && fileInput.files[0];
+    try {
+      if (file) {
+        const fd = new FormData();
+        fd.append("glb", file);
+        await api(
+          `/v1/admin/partner-products/${encodeURIComponent(p.storeId)}/${encodeURIComponent(p.sku)}/approve`,
+          { method: "POST", body: fd },
+        );
+      } else {
+        await api(
+          `/v1/admin/partner-products/${encodeURIComponent(p.storeId)}/${encodeURIComponent(p.sku)}/approve`,
+          { method: "POST", body: "{}" },
+        );
+      }
+      await loadProducts();
+    } catch (err) {
+      $("productsError").textContent = err.message;
+    }
+  }
+
+  async function rejectOne(idx) {
+    const p = pendingCache[idx];
+    if (!p) return;
+    const reason = prompt("Rədd səbəbi (opsional):", "") ?? null;
+    if (reason === null) return;
+    $("productsError").textContent = "";
+    try {
+      await api(
+        `/v1/admin/partner-products/${encodeURIComponent(p.storeId)}/${encodeURIComponent(p.sku)}/reject`,
+        { method: "POST", body: JSON.stringify({ reason }) },
+      );
+      await loadProducts();
+    } catch (err) {
+      $("productsError").textContent = err.message;
+    }
+  }
+
+  async function removeOne(idx) {
+    const p = pendingCache[idx];
+    if (!p) return;
+    if (!confirm(`${p.storeId}/${p.sku} silinsin?`)) return;
+    $("productsError").textContent = "";
+    try {
+      await api(
+        `/v1/admin/partner-products/${encodeURIComponent(p.storeId)}/${encodeURIComponent(p.sku)}`,
+        { method: "DELETE" },
+      );
+      await loadProducts();
+    } catch (err) {
+      $("productsError").textContent = err.message;
+    }
+  }
+
+  async function batchApprovePending() {
+    $("productsError").textContent = "";
+    await loadProducts();
+    const list = pendingCache.slice();
+    if (!list.length) {
+      $("productsError").textContent = "Gözləyən məhsul yoxdur.";
+      return;
+    }
+    if (!confirm(`${list.length} məhsul ardıcıl təsdiq edilsin? (GLB olmadan)`)) return;
+    for (const p of list) {
+      try {
+        await api(
+          `/v1/admin/partner-products/${encodeURIComponent(p.storeId)}/${encodeURIComponent(p.sku)}/approve`,
+          { method: "POST", body: "{}" },
+        );
+      } catch (err) {
+        $("productsError").textContent = `${p.sku}: ${err.message}`;
+        break;
+      }
+    }
+    await loadProducts();
+  }
+
+  /* ——— Users / inquiries (local) ——— */
+  function loadInquiries() {
+    try {
+      const raw = localStorage.getItem(INQUIRY_KEY);
+      const list = raw ? JSON.parse(raw) : [];
+      return Array.isArray(list) ? list : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function saveInquiries(list) {
+    localStorage.setItem(INQUIRY_KEY, JSON.stringify(list));
+  }
+
+  function renderUsers() {
+    const all = loadInquiries();
+    $("navUsersCount").textContent = String(all.length);
+    $("usersSectionCount").textContent = `(${all.length})`;
+    const filtered =
+      userFilter === "all" ? all : all.filter((x) => x.role === userFilter);
+    const root = $("usersList");
+    if (!filtered.length) {
+      root.innerHTML = `<div class="empty-state">Sorğu yoxdur. Aşağıdan sınaq mesajı əlavə edə bilərsiniz.</div>`;
+      return;
+    }
+    root.innerHTML = filtered
+      .map((q) => {
+        const roleAz = q.role === "seller" ? "Satıcı" : "Alıcı";
+        return `<article class="app-card">
+          <div class="app-card-top">
+            <h3 class="app-card-title">${esc(q.name)}</h3>
+            <span class="status-pill status-closed"><span class="dot"></span>Bağlanıb</span>
+          </div>
+          <div class="app-card-meta">
+            ${q.phone ? `<span>${esc(q.phone)}</span>` : ""}
+            ${q.email ? `<span>${esc(q.email)}</span>` : ""}
+            <span>${roleAz}</span>
+            <span>${esc(fmtDate(q.at))}</span>
+          </div>
+          <p style="margin:0;font-size:14px">${esc(q.message)}</p>
+        </article>`;
+      })
+      .join("");
+  }
+
+  /* ——— Analytics ——— */
+  async function loadAnalytics() {
+    const data = await api("/v1/admin/analytics");
+    $("periodLabel").textContent = `(${data.month}.${data.year})`;
+    $("analyticsTotals").innerHTML = `
+      <article class="kpi-card"><div class="kpi-label">Sınama</div><div class="kpi-value">${data.totals.tryons}</div></article>
+      <article class="kpi-card"><div class="kpi-label">Saniyə</div><div class="kpi-value">${data.totals.seconds}</div></article>
+      <article class="kpi-card"><div class="kpi-label">Təxmini cəm</div><div class="kpi-value">${money(data.totals.billTotal)}</div></article>`;
+    $("analyticsBody").innerHTML =
+      data.stores
+        .map(
+          (s) => `<tr>
+          <td><b>${esc(s.name)}</b><div class="muted">${esc(s.id)}</div></td>
+          <td>${s.garments ?? 0}</td>
+          <td>${s.tryons}</td>
+          <td>${s.seconds}</td>
+          <td>${money(s.billTotal)}<div class="muted">249 + max(0,${s.tryons}-200)×0.80</div></td>
+          <td style="text-align:right;white-space:nowrap">
+            <a class="btn small btn-ghost" href="/mirror?store=${encodeURIComponent(s.id)}" target="_blank">Güzgü</a>
+          </td>
+        </tr>`,
+        )
+        .join("") || `<tr><td colspan="6" class="muted">Hələ məlumat yoxdur</td></tr>`;
+  }
+
+  /* ——— Boot ——— */
+  async function enterApp() {
+    await loadStores();
+    loadProducts().catch(() => {});
+    renderUsers();
+    $("loginScreen").hidden = true;
+    $("appShell").hidden = false;
+    $("adminEmailLabel").textContent = "admin · VİTRİN";
+    const saved = localStorage.getItem(TAB_KEY) || "stores";
+    setNav(NAVS.includes(saved) ? saved : "stores");
+  }
+
+  document.querySelectorAll(".nav-item[data-nav]").forEach((b) => {
+    b.addEventListener("click", () => setNav(b.dataset.nav));
+  });
+
+  $("mobileMenuBtn").addEventListener("click", openMobile);
+  $("sidebarBackdrop").addEventListener("click", closeMobile);
+
+  $("logoutBtn").addEventListener("click", () => {
+    sessionStorage.removeItem(PASS_KEY);
+    password = "";
+    location.reload();
+  });
+
+  $("loginForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    password = $("password").value;
+    $("loginError").textContent = "";
+    try {
+      await enterApp();
+      sessionStorage.setItem(PASS_KEY, password);
+    } catch (err) {
+      $("loginError").textContent = err.message;
+    }
+  });
+
+  $("createStoreForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    createStore(e.target);
+  });
+
+  $("productsRefreshBtn").addEventListener("click", () => {
+    loadProducts().catch((e) => ($("productsError").textContent = e.message));
+  });
+  $("batchApproveBtn").addEventListener("click", () => batchApprovePending());
+
+  document.querySelectorAll("[data-user-filter]").forEach((b) => {
+    b.addEventListener("click", () => {
+      userFilter = b.dataset.userFilter;
+      document.querySelectorAll("[data-user-filter]").forEach((x) => {
+        x.classList.toggle("is-active", x === b);
+      });
+      renderUsers();
+    });
+  });
+
+  $("inquiryForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const list = loadInquiries();
+    list.unshift({
+      id: `q-${Date.now()}`,
+      name: String(fd.get("name") || "").trim(),
+      role: String(fd.get("role") || "buyer"),
+      email: String(fd.get("email") || "").trim(),
+      phone: String(fd.get("phone") || "").trim(),
+      message: String(fd.get("message") || "").trim(),
+      at: Date.now(),
+    });
+    saveInquiries(list.slice(0, 100));
+    e.target.reset();
+    renderUsers();
+  });
+
+  // Auto-login if session password works (or ADMIN_PASSWORD unset)
+  if (password) {
+    enterApp().catch(() => {
+      sessionStorage.removeItem(PASS_KEY);
+      password = "";
+    });
+  }
+})();
