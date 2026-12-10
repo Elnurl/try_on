@@ -24,7 +24,7 @@
   let storesCache = [];
   let pendingCache = [];
   let decisionCache = [];
-  let needModelCache = [];
+  let approvedCache = [];
   let userFilter = "all";
 
   function categoryAz(cat) {
@@ -32,6 +32,43 @@
     if (cat === "eynek") return "Eynək";
     if (cat === "other") return "Digər";
     return cat || "—";
+  }
+
+  function absoluteUrl(path) {
+    if (!path) return "";
+    if (/^https?:\/\//i.test(path)) return path;
+    return `${location.origin}${path.startsWith("/") ? "" : "/"}${path}`;
+  }
+
+  function makeQrImg(text) {
+    if (!window.qrcode || !text) return null;
+    try {
+      const qr = window.qrcode(0, "M");
+      qr.addData(text);
+      qr.make();
+      const wrap = document.createElement("div");
+      wrap.innerHTML = qr.createImgTag(3, 2).trim();
+      return wrap.querySelector("img");
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function copyText(text) {
+    if (!text) return;
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
+      else {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+    } catch (_) {
+      /* ignore */
+    }
   }
 
   const NAVS = ["stores", "products", "users", "subs", "analytics", "orders", "tools"];
@@ -303,18 +340,17 @@
       api("/v1/admin/partner-products?status=rejected"),
     ]);
     pendingCache = pending.products || [];
-    const approvedList = approved.products || [];
-    needModelCache = approvedList.filter((p) => !p.hasModel);
-    const decided = [...approvedList, ...(rejected.products || [])];
+    approvedCache = approved.products || [];
+    const decided = [...approvedCache, ...(rejected.products || [])];
     decided.sort((a, b) => (b.reviewedAt || b.createdAt || 0) - (a.reviewedAt || a.createdAt || 0));
     decisionCache = decided.slice(0, 40);
 
     $("navProductsCount").textContent = String(pendingCache.length);
     $("productsSectionCount").textContent = `(${pendingCache.length})`;
-    const needEl = $("needModelCount");
-    if (needEl) needEl.textContent = `(${needModelCache.length})`;
+    const apprEl = $("approvedProductsCount");
+    if (apprEl) apprEl.textContent = `(${approvedCache.length})`;
     renderPending();
-    renderNeedModel();
+    renderApproved();
     renderDecisionLog();
   }
 
@@ -342,6 +378,24 @@
           <input type="file" accept=".glb,model/gltf-binary" data-${prefix}-glb="${idx}" />
         </label>
         <button type="button" class="btn small btn-outline" data-${prefix}-attach="${idx}">Model yüklə</button>
+      </div>
+    </div>`;
+  }
+
+  function tryOnBoxHtml(p, idx) {
+    const url = absoluteUrl(p.tryOnUrl);
+    if (!url) {
+      return `<div class="tryon-box tryon-box-muted">
+        <div class="kicker">Sınama / QR</div>
+        <p class="muted" style="margin:0;font-size:13px">3D model əlavə olunandan sonra link və QR burada görünəcək.</p>
+      </div>`;
+    }
+    return `<div class="tryon-box" data-tryon-idx="${idx}">
+      <div class="kicker">Sınama / QR</div>
+      <a class="tryon-link" href="${esc(url)}" target="_blank" rel="noopener">${esc(url.replace(/^https?:\/\//, ""))}</a>
+      <div class="tryon-actions">
+        <button type="button" class="btn small btn-outline" data-tryon-copy="${idx}">Kopyala</button>
+        <div class="tryon-qr" data-tryon-qr="${idx}"></div>
       </div>
     </div>`;
   }
@@ -394,20 +448,20 @@
     });
   }
 
-  function renderNeedModel() {
-    const root = $("needModelProducts");
+  function renderApproved() {
+    const root = $("approvedProducts");
     if (!root) return;
-    if (!needModelCache.length) {
-      root.innerHTML = `<div class="empty-state">Modeli olmayan təsdiqlənmiş məhsul yoxdur</div>`;
+    if (!approvedCache.length) {
+      root.innerHTML = `<div class="empty-state">Təsdiqlənmiş məhsul yoxdur</div>`;
       return;
     }
-    root.innerHTML = needModelCache
+    root.innerHTML = approvedCache
       .map((p, i) => {
         const thumb = p.thumbnail
           ? `<img class="product-thumb" src="${esc(p.thumbnail)}" alt="" />`
           : `<div class="product-thumb placeholder">Şəkil</div>`;
         const photos = productPhotosHtml(p);
-        return `<article class="product-card">
+        return `<article class="product-card product-card-wide">
           ${thumb}
           <div class="product-body">
             <h3>${esc(p.name)}</h3>
@@ -418,14 +472,31 @@
               · ${modelBadge(p)}
             </div>
             ${photos ? `<div class="product-photos">${photos}</div>` : ""}
-            ${modelUploadRow("need", i)}
+            ${modelUploadRow("approved", i)}
+            ${tryOnBoxHtml(p, i)}
           </div>
         </article>`;
       })
       .join("");
 
-    root.querySelectorAll("[data-need-attach]").forEach((b) => {
-      b.onclick = () => attachModel("need", Number(b.dataset.needAttach));
+    root.querySelectorAll("[data-approved-attach]").forEach((b) => {
+      b.onclick = () => attachModel("approved", Number(b.dataset.approvedAttach));
+    });
+    root.querySelectorAll("[data-tryon-copy]").forEach((b) => {
+      b.onclick = () => {
+        const p = approvedCache[Number(b.dataset.tryonCopy)];
+        const url = absoluteUrl(p && p.tryOnUrl);
+        if (url) copyText(url);
+      };
+    });
+    root.querySelectorAll("[data-tryon-qr]").forEach((el) => {
+      const p = approvedCache[Number(el.dataset.tryonQr)];
+      const url = absoluteUrl(p && p.tryOnUrl);
+      const img = makeQrImg(url);
+      if (img) {
+        img.alt = "QR";
+        el.appendChild(img);
+      }
     });
   }
 
@@ -462,11 +533,11 @@
   }
 
   async function attachModel(kind, idx) {
-    const list = kind === "need" ? needModelCache : pendingCache;
+    const list = kind === "approved" ? approvedCache : pendingCache;
     const p = list[idx];
     if (!p) return;
-    const rootId = kind === "need" ? "needModelProducts" : "pendingProducts";
-    const attr = kind === "need" ? "data-need-glb" : "data-pending-glb";
+    const rootId = kind === "approved" ? "approvedProducts" : "pendingProducts";
+    const attr = kind === "approved" ? "data-approved-glb" : "data-pending-glb";
     const fileInput = $(rootId).querySelector(`input[${attr}="${idx}"]`);
     const file = fileInput && fileInput.files && fileInput.files[0];
     if (!file) {

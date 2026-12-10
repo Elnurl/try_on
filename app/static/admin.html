@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Vitrin</title>
+    <title>EYNƏK Admin</title>
     <link rel="icon" href="/static/favicon.png?v=4" type="image/png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -11,15 +11,16 @@
       href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/static/admin.css?v=2" />
-    <script src="/static/admin.js?v=2" defer></script>
+    <link rel="stylesheet" href="/static/admin.css?v=3" />
+    <script src="/static/vendor/qr/qrcode.js" defer></script>
+    <script src="/static/admin.js?v=3" defer></script>
   </head>
   <body>
     <!-- Login -->
     <div class="login-screen" id="loginScreen">
       <div class="login-card">
         <div class="login-brand">
-          <div class="logo-word">VİTRİN</div>
+          <div class="logo-word">EYNƏK</div>
           <span class="pill-badge">MARKETPLACE ADMIN</span>
         </div>
         <h1>Admin girişi</h1>
@@ -51,7 +52,7 @@
       <aside class="sidebar" id="sidebar">
         <div class="sidebar-top">
           <div class="brand-block">
-            <div class="logo-word">VİTRİN</div>
+            <div class="logo-word">EYNƏK</div>
             <span class="pill-badge">MARKETPLACE ADMIN</span>
           </div>
 
@@ -200,8 +201,8 @@
             <div>
               <h1>Marketplace yoxlaması</h1>
               <p class="page-sub">
-                Satıcıların göndərdiyi stoku görün, 3D model (.glb) əlavə edin, sonra təsdiq və ya
-                rədd edin. Model olan təsdiqlənmiş məhsullar vitrində sınama + QR alır.
+                Satıcı müraciətlərini və ictimai kataloqa çıxacaq məhsulları nəzərdən keçirin.
+                Eynək üçün 3D model əlavə edin — sınama linki və QR burada yaranır.
               </p>
             </div>
             <div class="page-actions">
@@ -215,13 +216,13 @@
           <div class="card-list" id="pendingProducts"></div>
 
           <h2 class="section-title" style="margin-top: 28px">
-            Model lazım olanlar <span class="count" id="needModelCount">(0)</span>
+            Təsdiqlənmiş məhsullar <span class="count" id="approvedProductsCount">(0)</span>
           </h2>
           <p class="panel-note">
-            Təsdiqlənmiş, amma hələ 3D modeli olmayan məhsullar — burada .glb əlavə edin ki, sınama
-            linki və QR yaranısın.
+            Hər məhsula 3D model (.glb) əlavə edin. Model olandan sonra Sınama / QR bloku görünür
+            (eynek.store embed linki).
           </p>
-          <div class="card-list" id="needModelProducts"></div>
+          <div class="card-list" id="approvedProducts"></div>
 
           <h2 class="section-title" style="margin-top: 28px">Qərar jurnalı</h2>
           <div class="log-list" id="decisionLog"></div>
