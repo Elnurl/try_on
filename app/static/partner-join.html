@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="az">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>VİTRİN — Partner ol</title>
+    <link rel="icon" href="/static/favicon.png?v=4" type="image/png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/static/partner-auth.css?v=1" />
+  </head>
+  <body>
+    <div class="site-top">
+      <a class="brand-word" href="/">VİTRİN</a>
+      <a class="top-link" href="/partners/login">Mövcud satıcı? Daxil ol</a>
+    </div>
+
+    <main class="seller-page">
+      <div class="form-shell">
+        <div class="seller-header">
+          <div>
+            <div class="eyebrow">Satıcı onboarding</div>
+            <h1>VİTRİN-də sat.</h1>
+            <p>
+              Mağazanızı VİTRİN-ə qoşun və məhsullarınızı daha çox müştəriyə çatdırın. Müraciətlər
+              saxlanılır və təsdiqdən sonra satıcı hesabı aktivləşdirilir.
+            </p>
+          </div>
+          <a class="btn btn-secondary" href="/partners/login">Mövcud satıcı? Daxil ol</a>
+        </div>
+
+        <div class="form-success" id="successBox" hidden>
+          <strong>Müraciət göndərildi.</strong>
+          <p style="margin: 8px 0 0">
+            Məlumatlarınız nəzərdən keçirilmək üçün saxlanıldı. Təsdiqdən sonra giriş məlumatları
+            e-poçtunuza göndəriləcək.
+          </p>
+        </div>
+
+        <form class="seller-form" id="joinForm" novalidate>
+          <div class="field">
+            <label for="storeName">Mağaza adı *</label>
+            <input id="storeName" name="storeName" type="text" required autocomplete="organization" />
+            <span class="field-error" data-err="storeName"></span>
+          </div>
+          <div class="field">
+            <label for="ownerName">Məsul şəxs *</label>
+            <input id="ownerName" name="ownerName" type="text" required autocomplete="name" />
+            <span class="field-error" data-err="ownerName"></span>
+          </div>
+          <div class="field">
+            <label for="phone">Telefon *</label>
+            <input id="phone" name="phone" type="tel" required autocomplete="tel" />
+            <span class="field-error" data-err="phone"></span>
+          </div>
+          <div class="field">
+            <label for="email">E-poçt *</label>
+            <input id="email" name="email" type="email" required autocomplete="email" />
+            <span class="field-error" data-err="email"></span>
+          </div>
+          <div class="field full">
+            <label for="business">Biznes haqqında *</label>
+            <textarea id="business" name="business" required></textarea>
+            <span class="field-error" data-err="business"></span>
+          </div>
+          <div class="field">
+            <label for="tax">VÖEN (əgər varsa)</label>
+            <input id="tax" name="tax" type="text" />
+          </div>
+          <div class="field">
+            <label for="address">Mağaza ünvanı *</label>
+            <input id="address" name="address" type="text" required autocomplete="street-address" />
+            <span class="field-error" data-err="address"></span>
+          </div>
+          <div class="field">
+            <label for="instagram">Instagram</label>
+            <input id="instagram" name="instagram" type="text" placeholder="@magaza" />
+          </div>
+          <div class="field">
+            <label for="website">Veb-sayt</label>
+            <input id="website" name="website" type="url" placeholder="https://" />
+          </div>
+          <div class="field full">
+            <label for="categories">Məhsul kateqoriyaları *</label>
+            <input
+              id="categories"
+              name="categories"
+              type="text"
+              required
+              placeholder="məs. Saat, aksesuar"
+            />
+            <span class="field-error" data-err="categories"></span>
+          </div>
+          <div class="field full">
+            <span class="field-help">
+              Müraciət zamanı mağaza şəkilləri və tələb olunan sənədlər növbəti mərhələdə komanda
+              tərəfindən istənilə bilər.
+            </span>
+          </div>
+          <p class="field-error" id="formError" role="alert"></p>
+          <div class="form-actions">
+            <button class="btn" type="submit" id="submitBtn">Müraciəti göndər →</button>
+            <span class="field-help">* məcburi sahələr</span>
+          </div>
+        </form>
+      </div>
+    </main>
+
+    <script>
+      (function () {
+        const form = document.getElementById("joinForm");
+        const success = document.getElementById("successBox");
+        const formError = document.getElementById("formError");
+        const submitBtn = document.getElementById("submitBtn");
+        const required = ["storeName", "ownerName", "phone", "email", "business", "address", "categories"];
+
+        function clearErrors() {
+          formError.textContent = "";
+          document.querySelectorAll("[data-err]").forEach((el) => {
+            el.textContent = "";
+          });
+        }
+
+        form.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          clearErrors();
+          const data = Object.fromEntries(new FormData(form).entries());
+          let bad = false;
+          required.forEach((key) => {
+            if (!String(data[key] || "").trim()) {
+              const err = document.querySelector(`[data-err="${key}"]`);
+              if (err) err.textContent = "Bu sahə tələb olunur.";
+              bad = true;
+            }
+          });
+          const email = String(data.email || "").trim();
+          if (email && !/^\S+@\S+\.\S+$/.test(email)) {
+            const err = document.querySelector('[data-err="email"]');
+            if (err) err.textContent = "Düzgün e-poçt ünvanı yazın.";
+            bad = true;
+          }
+          if (bad) return;
+
+          submitBtn.disabled = true;
+          submitBtn.textContent = "Göndərilir...";
+          try {
+            const res = await fetch("/v1/partners/applications", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Accept: "application/json" },
+              body: JSON.stringify(data),
+            });
+            const payload = await res.json().catch(() => ({}));
+            if (!res.ok) {
+              throw new Error(payload.detail || payload.error || "Müraciət göndərilmədi.");
+            }
+            form.hidden = true;
+            success.hidden = false;
+          } catch (err) {
+            formError.textContent = err.message || "Müraciət göndərilmədi.";
+          } finally {
+            submitBtn.disabled = false;
+            submitBtn.textContent = "Müraciəti göndər →";
+          }
+        });
+      })();
+    </script>
+  </body>
+</html>

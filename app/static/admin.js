@@ -120,8 +120,10 @@
 
   function setNav(name) {
     if (!NAVS.includes(name)) name = "stores";
-    document.querySelectorAll(".nav-item[data-nav]").forEach((b) => {
-      b.classList.toggle("is-active", b.dataset.nav === name);
+    document.querySelectorAll(".seller-nav-item[data-nav], .nav-item[data-nav]").forEach((b) => {
+      const on = b.dataset.nav === name;
+      b.classList.toggle("active", on);
+      b.classList.toggle("is-active", on);
     });
     document.querySelectorAll(".view[data-view]").forEach((v) => {
       v.hidden = v.dataset.view !== name;
@@ -147,11 +149,18 @@
     $("sidebarBackdrop").hidden = true;
   }
 
+  let applicationsCache = [];
+
   /* ——— Stores / satıcı müraciətləri ——— */
   async function loadStores() {
-    const data = await api("/v1/admin/stores");
+    const [data, apps] = await Promise.all([
+      api("/v1/admin/stores"),
+      api("/v1/admin/partner-applications").catch(() => ({ applications: [] })),
+    ]);
     storesCache = data.stores || [];
-    const waiting = storesCache.filter((s) => !s.hasPartnerLogin).length;
+    applicationsCache = apps.applications || [];
+    const pendingApps = applicationsCache.filter((a) => a.status === "pending").length;
+    const waiting = storesCache.filter((s) => !s.hasPartnerLogin).length + pendingApps;
     const countEl = $("navStoresCount");
     if (waiting > 0) {
       countEl.hidden = false;
@@ -159,9 +168,48 @@
     } else {
       countEl.hidden = true;
     }
+    const appsCount = $("appsSectionCount");
+    if (appsCount) appsCount.textContent = `(${applicationsCache.length})`;
     $("storesSectionCount").textContent = `(${storesCache.length})`;
+    renderApplications();
     renderStores();
     renderToolsStores();
+  }
+
+  function renderApplications() {
+    const root = $("applicationsList");
+    if (!root) return;
+    if (!applicationsCache.length) {
+      root.innerHTML = `<div class="empty-state">Hələ müraciət yoxdur.</div>`;
+      return;
+    }
+    root.innerHTML = applicationsCache
+      .map((a) => {
+        const open = a.status === "pending" || a.status === "needs_changes";
+        const status = open
+          ? `<span class="status-badge pending">Gözləmədə</span>`
+          : a.status === "approved"
+            ? `<span class="status-badge active">Təsdiqləndi</span>`
+            : `<span class="status-badge draft">${esc(a.status || "—")}</span>`;
+        return `<article class="admin-review-card">
+          <div class="admin-review-heading">
+            <div>
+              <h3>${esc(a.storeName)}</h3>
+              <span>${esc(a.ownerName)} · ${esc(a.email)} · ${esc(a.phone)}</span>
+            </div>
+            ${status}
+          </div>
+          <p>${esc(fmtDate(a.createdAt))} · ${esc(a.business)}</p>
+          <div class="admin-review-details">
+            <span><strong>Ünvan:</strong> ${esc(a.address)}</span>
+            <span><strong>Kateqoriyalar:</strong> ${esc(a.categories)}</span>
+            ${a.tax ? `<span><strong>VÖEN:</strong> ${esc(a.tax)}</span>` : ""}
+            ${a.instagram ? `<span><strong>Instagram:</strong> ${esc(a.instagram)}</span>` : ""}
+            ${a.website ? `<span><strong>Veb:</strong> ${esc(a.website)}</span>` : ""}
+          </div>
+        </article>`;
+      })
+      .join("");
   }
 
   function renderStores() {
@@ -177,26 +225,23 @@
           ? `<span class="status-pill status-ok"><span class="dot"></span>Təsdiqləndi</span>`
           : `<span class="status-pill status-wait"><span class="dot"></span>Partner gözləyir</span>`;
         const created = s.created ? fmtDate(s.created) : "";
-        return `<article class="app-card" data-store-idx="${i}">
-          <div class="app-card-top">
-            <h3 class="app-card-title">${esc(s.name || s.id)}</h3>
+        return `<article class="admin-review-card" data-store-idx="${i}">
+          <div class="admin-review-heading">
+            <div>
+              <h3>${esc(s.name || s.id)}</h3>
+              <span><code>${esc(s.id)}</code> · Plan: ${esc(s.plan || "vto")} · Slug: ${esc(s.slug || s.id)}${created ? ` · ${esc(created)}` : ""}</span>
+            </div>
             ${status}
           </div>
-          <div class="app-card-meta">
-            <span><code>${esc(s.id)}</code></span>
-            <span>Plan: <b>${esc(s.plan || "vto")}</b></span>
-            <span>Slug: <b>${esc(s.slug || s.id)}</b></span>
-            ${created ? `<span>${esc(created)}</span>` : ""}
-            ${ready ? "" : `<span class="status-wait">Yeni</span>`}
+          <div class="admin-review-details">
+            <span><strong>SKU / məhsul:</strong> ${s.products ?? 0}</span>
+            <span><strong>Geyim:</strong> ${s.garments ?? 0}</span>
+            <span><strong>Alış:</strong> ${s.buyEnabled ? "Açıq" : "Bağlı"}</span>
+            <span><strong>Vitrin:</strong> <a href="/s/${encodeURIComponent(s.slug || s.id)}" target="_blank">/s/${esc(s.slug || s.id)}</a></span>
           </div>
-          <dl class="app-card-grid">
-            <div><dt>SKU / məhsul</dt><dd>${s.products ?? 0}</dd></div>
-            <div><dt>Geyim</dt><dd>${s.garments ?? 0}</dd></div>
-            <div><dt>Alış</dt><dd>${s.buyEnabled ? "Açıq" : "Bağlı"}</dd></div>
-            <div><dt>Vitrin</dt><dd><a href="/s/${encodeURIComponent(s.slug || s.id)}" target="_blank">/s/${esc(s.slug || s.id)}</a></dd></div>
-          </dl>
           <form class="form-grid partner-form" data-partner="${esc(s.id)}">
             <label class="field">Partner parolu<input type="password" name="password" minlength="6" placeholder="min. 6 simvol" required /></label>
+            <label class="field">Giriş e-poçtu<input type="email" name="email" placeholder="satıcı@email.az" /></label>
             <label class="field">Plan
               <select name="plan">
                 <option value="vto"${s.plan === "vto" ? " selected" : ""}>vto</option>
@@ -204,11 +249,11 @@
               </select>
             </label>
             <label class="field">İctimai slug<input type="text" name="publicSlug" value="${esc(s.slug || s.id)}" placeholder="${esc(s.id)}" /></label>
-            <div class="full btn-row">
-              <button class="btn small" type="submit">Partner təyin et</button>
+            <div class="full admin-review-actions btn-row">
+              <button class="btn small btn-accent" type="submit">Partner təyin et</button>
               <button class="btn btn-outline small" type="button" data-key="${esc(s.id)}">API açarı</button>
               <button class="btn btn-ghost small" type="button" data-link="${esc(s.id)}">Studio link</button>
-              <a class="btn btn-ghost small" href="/partners" target="_blank">Partners</a>
+              <a class="btn btn-ghost small" href="/partners/login" target="_blank">Partners</a>
             </div>
           </form>
           <p class="error partner-err" hidden></p>
@@ -220,7 +265,7 @@
     root.querySelectorAll(".partner-form").forEach((form) => {
       form.addEventListener("submit", async (e) => {
         e.preventDefault();
-        const card = form.closest(".app-card");
+        const card = form.closest(".admin-review-card");
         const err = card.querySelector(".partner-err");
         const ok = card.querySelector(".partner-ok");
         err.hidden = true;
@@ -233,6 +278,7 @@
               password: String(fd.get("password") || ""),
               plan: String(fd.get("plan") || "vto"),
               publicSlug: String(fd.get("publicSlug") || "").trim(),
+              email: String(fd.get("email") || "").trim(),
             }),
           });
           ok.textContent = "Partner məlumatları yadda saxlandı.";
@@ -260,7 +306,7 @@
           `Güzgü: ${location.origin}/mirror?store=${r.id}`,
           `Eynək studio: ${location.origin}/studio`,
           `Embed: ${location.origin}/embed?store=${r.id}`,
-          `Partners: ${location.origin}/partners`,
+          `Partners: ${location.origin}/partners/login`,
         ]);
       };
     });
@@ -314,7 +360,7 @@
         `API açarı: ${r.apiKey}`,
         "",
         `Sonra kart üzərindən partner parolu + plan (vto|vitrin) təyin edin.`,
-        `Partners: ${location.origin}/partners`,
+        `Partners: ${location.origin}/partners/login`,
         `Vitrin: ${location.origin}/s/${r.id}`,
       ]);
       form.reset();
@@ -371,10 +417,10 @@
   }
 
   function modelUploadRow(prefix, idx) {
-    return `<div class="model-upload">
-      <div class="model-upload-label">3D model (.glb) əlavə et</div>
-      <div class="model-upload-row">
-        <label class="glb-field">
+    return `<div class="admin-vto-upload model-upload">
+      <div class="admin-vto-upload-label model-upload-label">3D model (.glb) əlavə et</div>
+      <div class="admin-vto-upload-row model-upload-row">
+        <label class="glb-field admin-glb-pick">
           <input type="file" accept=".glb,model/gltf-binary" data-${prefix}-glb="${idx}" />
         </label>
         <button type="button" class="btn small btn-outline" data-${prefix}-attach="${idx}">Model yüklə</button>
@@ -385,17 +431,17 @@
   function tryOnBoxHtml(p, idx) {
     const url = absoluteUrl(p.tryOnUrl);
     if (!url) {
-      return `<div class="tryon-box tryon-box-muted">
-        <div class="kicker">Sınama / QR</div>
+      return `<div class="admin-tryon-box is-muted tryon-box tryon-box-muted">
+        <div class="admin-tryon-kicker kicker">Sınama / QR</div>
         <p class="muted" style="margin:0;font-size:13px">3D model əlavə olunandan sonra link və QR burada görünəcək.</p>
       </div>`;
     }
-    return `<div class="tryon-box" data-tryon-idx="${idx}">
-      <div class="kicker">Sınama / QR</div>
-      <a class="tryon-link" href="${esc(url)}" target="_blank" rel="noopener">${esc(url.replace(/^https?:\/\//, ""))}</a>
-      <div class="tryon-actions">
+    return `<div class="admin-tryon-box tryon-box" data-tryon-idx="${idx}">
+      <div class="admin-tryon-kicker kicker">Sınama / QR</div>
+      <a class="admin-tryon-link tryon-link" href="${esc(url)}" target="_blank" rel="noopener">${esc(url.replace(/^https?:\/\//, ""))}</a>
+      <div class="admin-tryon-actions tryon-actions">
         <button type="button" class="btn small btn-outline" data-tryon-copy="${idx}">Kopyala</button>
-        <div class="tryon-qr" data-tryon-qr="${idx}"></div>
+        <div class="admin-tryon-qr tryon-qr" data-tryon-qr="${idx}"></div>
       </div>
     </div>`;
   }
@@ -412,23 +458,23 @@
           ? `<img class="product-thumb" src="${esc(p.thumbnail)}" alt="" />`
           : `<div class="product-thumb placeholder">Şəkil</div>`;
         const photos = productPhotosHtml(p);
-        return `<article class="product-card" data-idx="${i}">
-          ${thumb}
-          <div class="product-body">
-            <h3>${esc(p.name)}</h3>
-            <div class="product-sub">
-              ${esc(p.storeName || p.storeId)} · <code>${esc(p.sku)}</code>
-              · ${esc(categoryAz(p.category))}
-              ${p.price != null ? ` · ${esc(p.price)} AZN` : ""}
-              · ${modelBadge(p)}
+        return `<article class="admin-review-card product-card" data-idx="${i}">
+          <div class="admin-review-heading">
+            <div style="display:flex;gap:14px;align-items:flex-start;min-width:0">
+              ${thumb}
+              <div>
+                <h3>${esc(p.name)}</h3>
+                <span>${esc(p.storeName || p.storeId)} · <code>${esc(p.sku)}</code> · ${esc(categoryAz(p.category))}${p.price != null ? ` · ${esc(p.price)} AZN` : ""} · ${modelBadge(p)}</span>
+              </div>
             </div>
-            ${photos ? `<div class="product-photos">${photos}</div>` : ""}
-            ${modelUploadRow("pending", i)}
-            <div class="product-actions">
-              <button type="button" class="btn small btn-accent" data-approve="${i}">Təsdiq et</button>
-              <button type="button" class="btn small btn-outline" data-reject="${i}">Rədd</button>
-              <button type="button" class="btn small danger" data-remove="${i}">Sil</button>
-            </div>
+            <span class="status-badge pending">Yoxlamada</span>
+          </div>
+          ${photos ? `<div class="admin-product-media product-photos">${photos}</div>` : ""}
+          <div class="admin-vto-tools">${modelUploadRow("pending", i)}</div>
+          <div class="admin-review-actions product-actions">
+            <button type="button" class="btn small btn-accent" data-approve="${i}">Təsdiq et</button>
+            <button type="button" class="btn small btn-outline" data-reject="${i}">Rədd</button>
+            <button type="button" class="btn small danger" data-remove="${i}">Sil</button>
           </div>
         </article>`;
       })
@@ -461,20 +507,20 @@
           ? `<img class="product-thumb" src="${esc(p.thumbnail)}" alt="" />`
           : `<div class="product-thumb placeholder">Şəkil</div>`;
         const photos = productPhotosHtml(p);
-        return `<article class="product-card product-card-wide">
-          ${thumb}
-          <div class="product-body">
-            <h3>${esc(p.name)}</h3>
-            <div class="product-sub">
-              ${esc(p.storeName || p.storeId)} · <code>${esc(p.sku)}</code>
-              · ${esc(categoryAz(p.category))}
-              ${p.price != null ? ` · ${esc(p.price)} AZN` : ""}
-              · ${modelBadge(p)}
+        return `<article class="admin-review-card product-card product-card-wide">
+          <div class="admin-review-heading">
+            <div style="display:flex;gap:14px;align-items:flex-start;min-width:0">
+              ${thumb}
+              <div>
+                <h3>${esc(p.name)}</h3>
+                <span>${esc(p.storeName || p.storeId)} · <code>${esc(p.sku)}</code> · ${esc(categoryAz(p.category))}${p.price != null ? ` · ${esc(p.price)} AZN` : ""} · ${modelBadge(p)}</span>
+              </div>
             </div>
-            ${photos ? `<div class="product-photos">${photos}</div>` : ""}
-            ${modelUploadRow("approved", i)}
-            ${tryOnBoxHtml(p, i)}
+            <span class="status-badge active">Təsdiqləndi</span>
           </div>
+          ${photos ? `<div class="admin-product-media product-photos">${photos}</div>` : ""}
+          <div class="admin-vto-tools">${modelUploadRow("approved", i)}</div>
+          ${tryOnBoxHtml(p, i)}
         </article>`;
       })
       .join("");
@@ -510,8 +556,8 @@
       .map((p) => {
         const ok = p.status === "approved";
         const pill = ok
-          ? `<span class="status-pill status-ok"><span class="dot"></span>Təsdiqləndi</span>`
-          : `<span class="status-pill status-bad"><span class="dot"></span>Rədd edildi</span>`;
+          ? `<span class="status-badge active">Təsdiqləndi</span>`
+          : `<span class="status-badge draft">Rədd edildi</span>`;
         const brand = p.storeName || p.storeId || "";
         const price = p.price != null ? `${p.price} AZN` : "";
         const model = ok
@@ -519,14 +565,14 @@
             ? ` · 3D var`
             : ` · 3D yoxdur`
           : "";
-        return `<div class="log-row">
+        return `<div class="admin-log-row log-row">
           <time>${esc(fmtDate(p.reviewedAt || p.createdAt))}</time>
           <div>
             <strong>${esc(p.name)}</strong>
             <span class="muted">${esc(brand)}${price ? ` · ${esc(price)}` : ""} · ${esc(categoryAz(p.category))} · ${esc(p.sku)}${esc(model)}</span>
-            ${p.rejectReason ? `<div class="muted">${esc(p.rejectReason)}</div>` : ""}
+            ${p.rejectReason ? `<p class="muted">${esc(p.rejectReason)}</p>` : ""}
           </div>
-          ${pill}
+          <div class="admin-log-actions">${pill}</div>
         </div>`;
       })
       .join("");
@@ -723,7 +769,7 @@
     setNav(NAVS.includes(saved) ? saved : "stores");
   }
 
-  document.querySelectorAll(".nav-item[data-nav]").forEach((b) => {
+  document.querySelectorAll(".seller-nav-item[data-nav], .nav-item[data-nav]").forEach((b) => {
     b.addEventListener("click", () => setNav(b.dataset.nav));
   });
 

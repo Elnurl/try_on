@@ -583,6 +583,13 @@ def save_partner_submission(
     price: float | None = None,
     product_url: str = "",
     photos: list[bytes],
+    brand: str = "",
+    color: str = "",
+    material: str = "",
+    gender: str = "",
+    size: str = "",
+    stock: int | None = None,
+    listing_status: str = "",
 ) -> dict:
     """Seller stock upload: photos + meta, status=pending (not live until admin approves)."""
     if not photos:
@@ -625,6 +632,20 @@ def save_partner_submission(
         manifest["price"] = float(price)
     if product_url:
         manifest["productUrl"] = product_url.strip()
+    if brand.strip():
+        manifest["brand"] = brand.strip()[:80]
+    if color.strip():
+        manifest["color"] = color.strip()[:80]
+    if material.strip():
+        manifest["material"] = material.strip()[:80]
+    if gender.strip():
+        manifest["gender"] = gender.strip()[:40]
+    if size.strip():
+        manifest["size"] = size.strip()[:80]
+    if stock is not None:
+        manifest["stock"] = max(0, int(stock))
+    if listing_status.strip():
+        manifest["listingStatus"] = listing_status.strip()[:40]
 
     (tmp / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
     with _lock:
@@ -713,3 +734,111 @@ def delete_product(store_id: str, sku: str) -> bool:
         return False
     shutil.rmtree(folder)
     return True
+
+
+# --- Partner applications (satıcı müraciətləri) -----------------------------
+
+APPLICATIONS_FILE = DATA / "partner-applications.json"
+
+
+def _read_applications() -> list[dict]:
+    if not APPLICATIONS_FILE.exists():
+        return []
+    try:
+        raw = json.loads(APPLICATIONS_FILE.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return []
+    return raw if isinstance(raw, list) else []
+
+
+def _write_applications(rows: list[dict]) -> None:
+    APPLICATIONS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = APPLICATIONS_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(APPLICATIONS_FILE)
+
+
+def list_partner_applications(status: str | None = None) -> list[dict]:
+    rows = _read_applications()
+    if status:
+        want = status.strip().lower()
+        rows = [r for r in rows if str(r.get("status") or "").lower() == want]
+    return sorted(rows, key=lambda r: int(r.get("createdAt") or 0), reverse=True)
+
+
+def save_partner_application(payload: dict) -> dict:
+    now = int(time.time())
+    app_id = f"app-{now}-{secrets.token_hex(3)}"
+    row = {
+        "id": app_id,
+        "storeName": str(payload.get("storeName") or "").strip()[:120],
+        "ownerName": str(payload.get("ownerName") or "").strip()[:120],
+        "phone": str(payload.get("phone") or "").strip()[:40],
+        "email": str(payload.get("email") or "").strip().lower()[:160],
+        "business": str(payload.get("business") or "").strip()[:2000],
+        "tax": str(payload.get("tax") or "").strip()[:40],
+        "address": str(payload.get("address") or "").strip()[:240],
+        "instagram": str(payload.get("instagram") or "").strip()[:160],
+        "website": str(payload.get("website") or "").strip()[:200],
+        "categories": str(payload.get("categories") or "").strip()[:240],
+        "status": "pending",
+        "createdAt": now,
+        "updatedAt": now,
+        "reviewNotes": "",
+    }
+    with _lock:
+        rows = _read_applications()
+        rows.append(row)
+        _write_applications(rows)
+    return row
+
+
+def clear_partner_login(store_id: str) -> bool:
+    """Remove partner portal credentials from a store (keeps products)."""
+    with _lock:
+        stores = _read_stores()
+        store = stores.get(store_id)
+        if not store:
+            return False
+        for key in (
+            "partnerPasswordHash",
+            "plan",
+            "publicSlug",
+            "partnerStatus",
+            "partnerEmail",
+            "buyEnabled",
+            "whatsapp",
+            "tagline",
+            "theme",
+            "logoUrl",
+            "instagram",
+            "website",
+        ):
+            store.pop(key, None)
+        stores[store_id] = store
+        _write_stores(stores)
+    return True
+
+
+def find_store_id_for_partner_login(login: str) -> str | None:
+    """Resolve Mağaza ID or partner email to a store that has partner login."""
+    value = (login or "").strip().lower()
+    if not value:
+        return None
+    stores = _read_stores()
+    if value in stores and stores[value].get("partnerPasswordHash"):
+        return value
+    for sid, store in stores.items():
+        email = (store.get("partnerEmail") or "").strip().lower()
+        if email and email == value and store.get("partnerPasswordHash"):
+            return sid
+    return None
+
+
+def set_partner_email(store_id: str, email: str) -> None:
+    with _lock:
+        stores = _read_stores()
+        if store_id not in stores:
+            raise KeyError(store_id)
+        stores[store_id]["partnerEmail"] = (email or "").strip().lower()[:160]
+        _write_stores(stores)

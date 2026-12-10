@@ -75,10 +75,32 @@
     prodName: $("prodName"),
     prodSku: $("prodSku"),
     prodCategory: $("prodCategory"),
+    prodStatus: $("prodStatus"),
     prodPrice: $("prodPrice"),
+    prodStock: $("prodStock"),
+    prodBrand: $("prodBrand"),
+    prodColor: $("prodColor"),
+    prodMaterial: $("prodMaterial"),
+    prodGender: $("prodGender"),
+    prodSize: $("prodSize"),
     prodUrl: $("prodUrl"),
     prodPhotos: $("prodPhotos"),
     photoPreviewRow: $("photoPreviewRow"),
+    overviewHello: $("overviewHello"),
+    mobileVitrinChip: $("mobileVitrinChip"),
+    mobileStoreChip: $("mobileStoreChip"),
+    mobileStoreName: $("mobileStoreName"),
+    mobileProductsHead: $("mobileProductsHead"),
+    mobileHeadStoreName: $("mobileHeadStoreName"),
+    mobileStoreIcon: $("mobileStoreIcon"),
+    mobileProductPill: $("mobileProductPill"),
+    kpiTotalM: $("kpiTotalM"),
+    kpiActiveM: $("kpiActiveM"),
+    kpiDraftM: $("kpiDraftM"),
+    kpiPendingM: $("kpiPendingM"),
+    kpiRejectedM: $("kpiRejectedM"),
+    openBulkBtnMobile: $("openBulkBtnMobile"),
+    openNewProductBtnMobile: $("openNewProductBtnMobile"),
   };
 
   let token = sessionStorage.getItem(TOKEN_KEY) || "";
@@ -184,9 +206,13 @@
   }
 
   function setLoggedIn(loggedIn) {
-    els.loginScreen.hidden = loggedIn;
-    els.appShell.hidden = !loggedIn;
-    if (!loggedIn) closeSidebar();
+    if (!loggedIn) {
+      clearAuth();
+      location.replace("/partners/login");
+      return;
+    }
+    if (els.loginScreen) els.loginScreen.hidden = true;
+    els.appShell.hidden = false;
   }
 
   function openSidebar() {
@@ -206,9 +232,18 @@
       view.hidden = !match;
       view.classList.toggle("is-active", match);
     });
-    document.querySelectorAll(".nav-item").forEach((btn) => {
-      btn.classList.toggle("is-active", btn.dataset.nav === currentView);
+    document.querySelectorAll(".seller-nav-item[data-nav], .seller-top-nav-item[data-nav]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.nav === currentView);
     });
+    if (els.mobileVitrinChip) {
+      els.mobileVitrinChip.hidden = !(currentView === "overview" && session && session.slug);
+    }
+    if (els.mobileStoreChip) els.mobileStoreChip.hidden = currentView !== "settings";
+    if (els.mobileStoreName) {
+      els.mobileStoreName.hidden = currentView !== "orders";
+      els.mobileStoreName.textContent = (session && session.name) || "";
+    }
+    if (els.mobileProductsHead) els.mobileProductsHead.hidden = currentView !== "products";
     closeSidebar();
   }
 
@@ -240,21 +275,41 @@
   function renderSidebar(sess) {
     const name = (sess && sess.name) || "Mağaza";
     els.sidebarStoreName.textContent = name;
+    if (els.overviewHello) els.overviewHello.textContent = `Salam, ${name}`;
+    if (els.mobileHeadStoreName) els.mobileHeadStoreName.textContent = name;
     els.sidebarAvatar.textContent = initialOf(name);
+    els.sidebarAvatar.classList.remove("has-logo", "store-avatar--logo");
     els.sidebarAvatar.querySelectorAll("img").forEach((n) => n.remove());
+    if (els.mobileStoreIcon) {
+      els.mobileStoreIcon.innerHTML = "";
+      els.mobileStoreIcon.textContent = "⌚";
+    }
     if (sess && sess.logoUrl) {
       const img = document.createElement("img");
       img.src = absoluteUrl(sess.logoUrl);
       img.alt = "";
-      img.addEventListener("error", () => img.remove());
+      img.addEventListener("error", () => {
+        img.remove();
+        els.sidebarAvatar.classList.remove("has-logo", "store-avatar--logo");
+        els.sidebarAvatar.textContent = initialOf(name);
+      });
       els.sidebarAvatar.textContent = "";
+      els.sidebarAvatar.classList.add("has-logo", "store-avatar--logo");
       els.sidebarAvatar.appendChild(img);
+      if (els.mobileStoreIcon) {
+        const mImg = img.cloneNode(true);
+        els.mobileStoreIcon.textContent = "";
+        els.mobileStoreIcon.appendChild(mImg);
+      }
     }
 
     if (sess && sess.plan === "vitrin" && sess.slug) {
-      els.vitrinReturnLink.href = `/s/${encodeURIComponent(sess.slug)}`;
+      const href = `/s/${encodeURIComponent(sess.slug)}`;
+      els.vitrinReturnLink.href = href;
+      if (els.mobileVitrinChip) els.mobileVitrinChip.href = href;
     } else {
       els.vitrinReturnLink.href = "/";
+      if (els.mobileVitrinChip) els.mobileVitrinChip.href = "/";
     }
   }
 
@@ -408,12 +463,23 @@
       else if (s === "pending") pending += 1;
       else if (s === "rejected") rejected += 1;
     });
-    els.kpiTotal.textContent = String(list.length);
-    els.kpiActive.textContent = String(active);
-    els.kpiDraft.textContent = "0";
-    els.kpiPending.textContent = String(pending);
-    els.kpiRejected.textContent = String(rejected);
-    els.navProductCount.textContent = String(list.length);
+    const total = String(list.length);
+    const activeS = String(active);
+    const draftS = "0";
+    const pendingS = String(pending);
+    const rejectedS = String(rejected);
+    els.kpiTotal.textContent = total;
+    els.kpiActive.textContent = activeS;
+    els.kpiDraft.textContent = draftS;
+    els.kpiPending.textContent = pendingS;
+    els.kpiRejected.textContent = rejectedS;
+    if (els.kpiTotalM) els.kpiTotalM.textContent = total;
+    if (els.kpiActiveM) els.kpiActiveM.textContent = activeS;
+    if (els.kpiDraftM) els.kpiDraftM.textContent = draftS;
+    if (els.kpiPendingM) els.kpiPendingM.textContent = pendingS;
+    if (els.kpiRejectedM) els.kpiRejectedM.textContent = rejectedS;
+    els.navProductCount.textContent = total;
+    if (els.mobileProductPill) els.mobileProductPill.textContent = total;
   }
 
   function renderRecent(list) {
@@ -633,8 +699,7 @@
       renderProductsTable();
       if (err.status === 401) {
         clearAuth();
-        setLoggedIn(false);
-        els.loginError.textContent = "Sessiya bitib — yenidən daxil olun.";
+        location.replace("/partners/login");
         return;
       }
       els.productsError.textContent = err.message || "Məhsullar yüklənmədi.";
@@ -666,7 +731,7 @@
 
   async function hydrateFromToken() {
     if (!token) {
-      setLoggedIn(false);
+      location.replace("/partners/login");
       return;
     }
     setLoggedIn(true);
@@ -679,8 +744,7 @@
     } catch (err) {
       if (err.status === 401) {
         clearAuth();
-        setLoggedIn(false);
-        els.loginError.textContent = "Sessiya bitib — yenidən daxil olun.";
+        location.replace("/partners/login");
         return;
       }
       if (!session) {
@@ -719,21 +783,26 @@
     els.overlayLabel.textContent = `${els.themeOverlay.value}%`;
   });
 
-  els.mobileMenuBtn.addEventListener("click", () => {
-    if (els.sidebar.classList.contains("is-open")) closeSidebar();
-    else openSidebar();
-  });
-  els.sidebarBackdrop.addEventListener("click", closeSidebar);
+  if (els.mobileMenuBtn) {
+    els.mobileMenuBtn.addEventListener("click", () => {
+      if (els.sidebar.classList.contains("is-open")) closeSidebar();
+      else openSidebar();
+    });
+  }
+  if (els.sidebarBackdrop) els.sidebarBackdrop.addEventListener("click", closeSidebar);
 
   els.copyVitrinBtn.addEventListener("click", () => {
     copyText(els.vitrinLinkInput.value, "Vitrin linki kopyalandı");
   });
 
-  els.openNewProductBtn.addEventListener("click", () => {
+  function openNewProduct() {
     els.uploadError.textContent = "";
     openModal("productModal");
-  });
+  }
+  els.openNewProductBtn.addEventListener("click", openNewProduct);
+  if (els.openNewProductBtnMobile) els.openNewProductBtnMobile.addEventListener("click", openNewProduct);
   els.openBulkBtn.addEventListener("click", () => openModal("bulkModal"));
+  if (els.openBulkBtnMobile) els.openBulkBtnMobile.addEventListener("click", () => openModal("bulkModal"));
 
   els.productSearch.addEventListener("input", () => renderProductsTable());
 
@@ -761,39 +830,9 @@
       });
   });
 
-  els.loginForm.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    els.loginError.textContent = "";
-    els.loginBtn.disabled = true;
-    try {
-      const data = await api("/v1/partners/login", {
-        method: "POST",
-        body: JSON.stringify({
-          storeId: els.storeId.value.trim(),
-          password: els.password.value,
-        }),
-      });
-      saveAuth(data);
-      els.password.value = "";
-      setLoggedIn(true);
-      setView("overview");
-      renderHeader(session);
-      await loadProducts();
-    } catch (err) {
-      els.loginError.textContent = err.message || "Giriş alınmadı.";
-    } finally {
-      els.loginBtn.disabled = false;
-    }
-  });
-
   els.logoutBtn.addEventListener("click", () => {
     clearAuth();
-    els.productsBody.innerHTML = "";
-    els.productsError.textContent = "";
-    els.loginError.textContent = "";
-    els.uploadError.textContent = "";
-    setLoggedIn(false);
-    els.storeId.focus();
+    location.replace("/partners/login");
   });
 
   els.saveSettingsBtn.addEventListener("click", async () => {
@@ -838,11 +877,21 @@
     fd.append("category", els.prodCategory.value || "saat");
     if (els.prodPrice.value.trim()) fd.append("price", els.prodPrice.value.trim());
     if (els.prodUrl.value.trim()) fd.append("productUrl", els.prodUrl.value.trim());
+    if (els.prodStatus && els.prodStatus.value) fd.append("listingStatus", els.prodStatus.value);
+    if (els.prodStock && els.prodStock.value !== "") fd.append("stock", els.prodStock.value);
+    if (els.prodBrand && els.prodBrand.value.trim()) fd.append("brand", els.prodBrand.value.trim());
+    if (els.prodColor && els.prodColor.value.trim()) fd.append("color", els.prodColor.value.trim());
+    if (els.prodMaterial && els.prodMaterial.value) fd.append("material", els.prodMaterial.value);
+    if (els.prodGender && els.prodGender.value) fd.append("gender", els.prodGender.value);
+    if (els.prodSize && els.prodSize.value.trim()) fd.append("size", els.prodSize.value.trim());
     Array.from(files).forEach((f) => fd.append("photos", f));
     try {
       await api("/v1/partners/products", { method: "POST", body: fd });
       els.uploadForm.reset();
       els.prodCategory.value = "saat";
+      if (els.prodMaterial) els.prodMaterial.value = "Paslanmayan polad";
+      if (els.prodGender) els.prodGender.value = "Uniseks";
+      if (els.prodStatus) els.prodStatus.value = "Aktiv";
       els.photoPreviewRow.innerHTML = "";
       closeModal("productModal");
       showToast("Növbəyə göndərildi");
