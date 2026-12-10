@@ -1,6 +1,6 @@
 import { strings, pickLang } from "./embed-i18n.js?v=14";
-import { createFaceTracker } from "./sdk/face-tracker.js?v=2";
-import { createTryOn } from "./sdk/vto-core.js?v=59";
+import { createFaceTracker } from "./sdk/face-tracker.js?v=3";
+import { createTryOn } from "./sdk/vto-core.js?v=60";
 
 const TERMS_VERSION = "1";
 const TERMS_KEY = "eynek-vto:terms";
@@ -292,8 +292,16 @@ async function startCamera() {
   try {
     stopCamera();
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw Object.assign(new Error(T.camUnsupported), { name: "Unsupported" });
+    const mobile = window.matchMedia("(max-width: 640px)").matches || (navigator.maxTouchPoints || 0) > 1;
     const [s] = await Promise.all([
-      navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false }),
+      navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: "user",
+          width: { ideal: mobile ? 960 : 1280 },
+          height: { ideal: mobile ? 540 : 720 },
+        },
+        audio: false,
+      }),
       ensureTracker(),
     ]);
     stream = s;
@@ -326,17 +334,29 @@ async function startCamera() {
 
 let lastVideoTime = -1;
 let lastFaceAt = 0;
+let detecting = false;
 async function loop() {
   loopId = requestAnimationFrame(loop);
-  if (mode !== "live" || !tracker || video.readyState < 2) return;
-  if (video.currentTime !== lastVideoTime) {
+  if (mode !== "live" || !tracker || video.readyState < 2) {
+    if (mode === "live") vto.render();
+    return;
+  }
+  // Serialize MediaPipe work: overlapping rAF+await used to stack detects and jitter the pose.
+  if (!detecting && video.currentTime !== lastVideoTime) {
     lastVideoTime = video.currentTime;
-    const now = performance.now();
-    const face = await tracker.detectVideo(video, now);
-    vto.update(face, now);
-    if (face) lastFaceAt = now;
-    hint(now - lastFaceAt > 900 ? T.faceHint : "");
-    renderFit(now);
+    detecting = true;
+    const kicked = performance.now();
+    try {
+      const face = await tracker.detectVideo(video, kicked);
+      if (mode !== "live") return;
+      const now = performance.now();
+      vto.update(face, now);
+      if (face && !face.stale) lastFaceAt = now;
+      hint(now - lastFaceAt > 900 ? T.faceHint : "");
+      renderFit(now);
+    } finally {
+      detecting = false;
+    }
   }
   vto.render();
 }

@@ -63,15 +63,31 @@ async function createWorkerTracker() {
   return {
     offThread: true,
     async detectVideo(video, timestampMs) {
-      if (videoBusy) return lastFace;
+      // Skip overlapping frames instead of replaying a stale pose (that caused shimmer + lag).
+      if (videoBusy) return lastFace ? { ...lastFace, stale: true } : null;
       videoBusy = true;
       try {
-        const bitmap = await createImageBitmap(video);
+        // Downscale huge camera frames before WASM — same landmarks, far less GPU/CPU on phones.
+        const vw = video.videoWidth || 0;
+        const vh = video.videoHeight || 0;
+        const maxSide = 960;
+        let bitmap;
+        if (vw > maxSide || vh > maxSide) {
+          const rw = vw >= vh ? maxSide : Math.round((maxSide * vw) / vh);
+          const rh = vh > vw ? maxSide : Math.round((maxSide * vh) / vw);
+          try {
+            bitmap = await createImageBitmap(video, { resizeWidth: rw, resizeHeight: rh });
+          } catch {
+            bitmap = await createImageBitmap(video);
+          }
+        } else {
+          bitmap = await createImageBitmap(video);
+        }
         const { face } = await call({ type: "video", bitmap, timestampMs }, [bitmap]);
         lastFace = face;
         return face;
       } catch {
-        return lastFace;
+        return lastFace ? { ...lastFace, stale: true } : null;
       } finally {
         videoBusy = false;
       }
@@ -98,9 +114,9 @@ async function createMainThreadTracker() {
       runningMode,
       numFaces: 1,
       outputFacialTransformationMatrixes: true,
-      minFaceDetectionConfidence: 0.4,
-      minFacePresenceConfidence: 0.4,
-      minTrackingConfidence: 0.4,
+      minFaceDetectionConfidence: 0.5,
+      minFacePresenceConfidence: 0.5,
+      minTrackingConfidence: 0.5,
     });
   let landmarker;
   try {

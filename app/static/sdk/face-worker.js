@@ -25,9 +25,9 @@ async function init() {
       runningMode: "VIDEO",
       numFaces: 1,
       outputFacialTransformationMatrixes: true,
-      minFaceDetectionConfidence: 0.4,
-      minFacePresenceConfidence: 0.4,
-      minTrackingConfidence: 0.4,
+      minFaceDetectionConfidence: 0.5,
+      minFacePresenceConfidence: 0.5,
+      minTrackingConfidence: 0.5,
     });
   try {
     landmarker = await build("GPU");

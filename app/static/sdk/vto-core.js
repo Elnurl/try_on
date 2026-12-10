@@ -54,8 +54,8 @@ const FACE_OVAL = [
 ];
 
 export class OneEuro {
-  constructor(minCutoff = 1, beta = 0, dCutoff = 1) {
-    Object.assign(this, { minCutoff, beta, dCutoff });
+  constructor(minCutoff = 1, beta = 0, dCutoff = 1, deadband = 0) {
+    Object.assign(this, { minCutoff, beta, dCutoff, deadband });
     this.reset();
   }
 
@@ -74,10 +74,16 @@ export class OneEuro {
       if (this.x === null) this.x = x;
       return this.x;
     }
-    const dx = (x - this.x) / dt;
+    const err = x - this.x;
+    // Hold still through sub-pixel landmark noise so glasses don't shimmer at rest.
+    if (this.deadband > 0 && Math.abs(err) < this.deadband && Math.abs(this.dx) < this.deadband * 14) {
+      this.dx *= 0.82;
+      return this.x;
+    }
+    const dx = err / dt;
     this.dx += OneEuro.alpha(this.dCutoff, dt) * (dx - this.dx);
     const cutoff = this.minCutoff + this.beta * Math.abs(this.dx);
-    this.x += OneEuro.alpha(cutoff, dt) * (x - this.x);
+    this.x += OneEuro.alpha(cutoff, dt) * err;
     return this.x;
   }
 }
@@ -1808,13 +1814,14 @@ export function createTryOn(canvas) {
   let lastT = 0;
   let have = false;
   const smoothQ = new THREE.Quaternion();
+  // Lower rest cutoffs + deadbands: kill idle shimmer without lagging real head turns.
   const filters = {
-    x: new OneEuro(1.2, 0.012),
-    y: new OneEuro(1.2, 0.012),
-    z: new OneEuro(1.0, 0.01),
-    s: new OneEuro(0.9, 0.6),
-    zf: new OneEuro(0.4, 0),
-    ear: new OneEuro(0.3, 0),
+    x: new OneEuro(0.85, 0.025, 1, 0.4),
+    y: new OneEuro(0.85, 0.025, 1, 0.4),
+    z: new OneEuro(0.75, 0.02, 1, 0.3),
+    s: new OneEuro(0.55, 0.4, 1, 0.005),
+    zf: new OneEuro(0.35, 0.02, 1, 0.08),
+    ear: new OneEuro(0.28, 0.015, 1, 0.15),
   };
   const calib = { eye: [], pd: [], face: [], manualPd: null };
 
@@ -2231,6 +2238,11 @@ export function createTryOn(canvas) {
       }
       return false;
     }
+    // Stale worker replay: keep last pose visible, do not re-filter the same landmarks.
+    if (face.stale) {
+      if (have) lastSeen = now;
+      return have;
+    }
     const lm = face.landmarks;
     const { a, b, c, x, y, z, o } = tmp;
     point(lm, LM.eyeA, a);
@@ -2258,26 +2270,40 @@ export function createTryOn(canvas) {
       if (mirror) fq.set(fq.x, -fq.y, -fq.z, fq.w);
       const okX = tmp.mx.set(1, 0, 0).applyQuaternion(fq).dot(x) > 0.75;
       const okY = tmp.my.set(0, 1, 0).applyQuaternion(fq).dot(y) > 0.6;
-      if (okX && okY) tmp.q.copy(fq);
+      // Soft blend toward the matrix so confidence-threshold edges never snap the frame.
+      if (okX && okY) tmp.q.slerp(fq, have ? 0.82 : 1);
     }
 
     if (Math.abs(z.x) < 0.22 && Math.abs(z.y) < 0.28) calibrate(lm);
-    const pxPerMm = span / eyeSpanMm();
-    const bridgeZ = tmp.b.copy(o).sub(eyeMid).dot(z) / pxPerMm;
-    const faceHalf = point(lm, LM.cheekA, tmp.a).distanceTo(point(lm, LM.cheekB, tmp.b)) / 2 / pxPerMm;
+    const rawPxPerMm = span / eyeSpanMm();
+    const bridgeZ = tmp.b.copy(o).sub(eyeMid).dot(z) / rawPxPerMm;
+    const faceHalf = point(lm, LM.cheekA, tmp.a).distanceTo(point(lm, LM.cheekB, tmp.b)) / 2 / rawPxPerMm;
 
     const dt = lastT ? Math.min(0.1, Math.max(0.001, (now - lastT) / 1000)) : 1 / 30;
     lastT = now;
     lastSeen = now;
     if (!have) smoothQ.copy(tmp.q);
-    else smoothQ.slerp(tmp.q, THREE.MathUtils.clamp(0.35 + smoothQ.angleTo(tmp.q) * 4, 0.35, 1));
+    else {
+      const ang = smoothQ.angleTo(tmp.q);
+      // Micro-jitter: heavy damping. Real turns: follow quickly without hard snaps.
+      const t = ang < 0.018 ? 0.1 : THREE.MathUtils.clamp(0.2 + ang * 2.4, 0.2, 0.7);
+      smoothQ.slerp(tmp.q, t);
+    }
     have = true;
 
     head.visible = true;
+    // Eye mid is steadier than the bridge landmark for XY; keep most of the bridge's
+    // vertical offset so the nose pad still sits on the real bridge.
+    const anchorX = eyeMid.x * 0.72 + o.x * 0.28;
+    const anchorY = eyeMid.y * 0.4 + o.y * 0.6;
     // Keep head origin on z = 0 so 1 world unit == 1 video pixel at the nose bridge, while
     // everything behind the bridge (temples, ears, occluder) gets exact perspective foreshortening.
-    head.position.set(filters.x.filter(o.x, dt), filters.y.filter(o.y, dt), 0);
+    head.position.set(filters.x.filter(anchorX, dt), filters.y.filter(anchorY, dt), 0);
     head.quaternion.copy(smoothQ);
+    // Reject single-frame scale spikes from blink / partial landmarks before smoothing.
+    const prevScale = filters.s.x;
+    const pxPerMm =
+      prevScale == null ? rawPxPerMm : THREE.MathUtils.clamp(rawPxPerMm, prevScale * 0.965, prevScale * 1.035);
     head.scale.setScalar(filters.s.filter(pxPerMm, dt));
 
     const zFront = THREE.MathUtils.clamp(filters.zf.filter(bridgeZ, dt) * 0.5 + 2, 7, 13);
