@@ -1,75 +1,81 @@
 "use strict";
 
 /**
- * Public VİTRİN seller storefront (/s/{slug}).
+ * Public VİTRİN seller storefront (/s/{slug}) — EYNƏK /v/:slug parity.
  * API: GET /v1/public/stores/{slug}
- *
- * WhatsApp number is a placeholder until store meta provides one.
- * Pattern: https://wa.me/{digits}?text=...
  */
 (function () {
-  const DEFAULT_WA = ""; // e.g. "994501234567" — later from store meta
-  const WA_FALLBACK_TEXT = "Salam, vitrininizdəki məhsullar haqqında məlumat almaq istəyirəm.";
-
   const $ = (id) => document.getElementById(id);
 
   const els = {
+    page: $("vitrinePage"),
     hero: $("hero"),
+    heroMedia: $("heroMedia"),
+    heroImg: $("heroImg"),
     storeName: $("storeName"),
     storeTagline: $("storeTagline"),
     storeLogo: $("storeLogo"),
     storeLogoFallback: $("storeLogoFallback"),
+    storeMeta: $("storeMeta"),
+    linkHint: $("linkHint"),
     productGrid: $("productGrid"),
-    productCount: $("productCount"),
     status: $("status"),
     statusTitle: $("statusTitle"),
     statusText: $("statusText"),
-    waBtn: $("waBtn"),
+    shareBtn: $("shareBtn"),
+    shareLabel: $("shareLabel"),
   };
 
-  /** Resolve slug from /s/{slug}, /static/seller-vitrin.html?slug=, or ?s= */
+  let shareUrl = location.href;
+
   function resolveSlug() {
     const params = new URLSearchParams(window.location.search);
     const fromQuery = (params.get("slug") || params.get("s") || "").trim();
     if (fromQuery) return fromQuery;
-
     const path = window.location.pathname.replace(/\/+$/, "");
     const match = path.match(/\/s\/([^/]+)$/i);
     if (match) return decodeURIComponent(match[1]);
-
-    const parts = path.split("/").filter(Boolean);
-    const last = parts[parts.length - 1] || "";
-    if (last && !/\.html?$/i.test(last) && last !== "static") {
-      return decodeURIComponent(last);
-    }
     return "";
   }
 
   function formatPrice(price) {
     if (price == null || price === "") return "";
     if (typeof price === "number" && Number.isFinite(price)) {
-      return new Intl.NumberFormat("az-AZ", {
-        style: "currency",
-        currency: "AZN",
-        maximumFractionDigits: 2,
-      }).format(price);
+      return `${price.toLocaleString("az-AZ")} AZN`;
     }
     const text = String(price).trim();
     if (!text) return "";
     if (/azn|₼|\$|€/i.test(text)) return text;
     const num = Number(text.replace(",", "."));
-    if (Number.isFinite(num)) {
-      return new Intl.NumberFormat("az-AZ", {
-        style: "currency",
-        currency: "AZN",
-        maximumFractionDigits: 2,
-      }).format(num);
-    }
+    if (Number.isFinite(num)) return `${num.toLocaleString("az-AZ")} AZN`;
     return text;
   }
 
+  function brandFromName(name) {
+    const first = String(name || "").trim().split(/\s+/)[0] || "";
+    return first.length <= 18 ? first : "";
+  }
+
+  function instagramHref(value) {
+    const trimmed = String(value || "").trim();
+    if (!trimmed) return null;
+    if (/^https?:\/\//i.test(trimmed)) return trimmed;
+    return `https://instagram.com/${trimmed.replace(/^@/, "")}`;
+  }
+
+  function applyTheme(theme) {
+    const t = theme && typeof theme === "object" ? theme : {};
+    const root = els.page;
+    if (t.bg) root.style.setProperty("--vt-bg", t.bg);
+    if (t.card) root.style.setProperty("--vt-card", t.card);
+    if (t.text) root.style.setProperty("--vt-text", t.text);
+    if (t.accent) root.style.setProperty("--vt-accent", t.accent);
+    if (t.font) root.style.setProperty("--vt-font", `"${t.font}", system-ui, sans-serif`);
+    if (t.heroOverlay != null) root.style.setProperty("--vt-overlay", String(t.heroOverlay));
+  }
+
   function setDocumentTitle(name) {
-    document.title = name ? `${name} — VİTRİN` : "VİTRİN — Mağaza";
+    document.title = name ? `${name} — vitrin | VİTRİN` : "VİTRİN — Mağaza";
   }
 
   function showStatus(title, text) {
@@ -77,50 +83,49 @@
     els.statusTitle.textContent = title;
     els.statusText.textContent = text;
     els.productGrid.innerHTML = "";
-    els.productCount.hidden = true;
   }
 
   function hideStatus() {
     els.status.hidden = true;
   }
 
-  function buildWaHref(storeName, phone) {
-    const digits = String(phone || DEFAULT_WA).replace(/\D/g, "");
-    const text = encodeURIComponent(
-      storeName
-        ? `Salam, ${storeName} vitrini haqqında yazıram.`
-        : WA_FALLBACK_TEXT
-    );
-    if (!digits) return `https://wa.me/?text=${text}`;
-    return `https://wa.me/${digits}?text=${text}`;
-  }
-
-  function setupWhatsApp(storeName, phone) {
-    const href = buildWaHref(storeName, phone);
-    els.waBtn.href = href;
-    els.waBtn.hidden = false;
-  }
-
-  function renderHero(store) {
-    const name = (store.name || store.slug || "Mağaza").trim();
-    const tagline = (store.tagline || "").trim();
-    const logoUrl = (store.logoUrl || "").trim();
-
-    els.storeName.textContent = name;
-    setDocumentTitle(name);
-
-    if (tagline) {
-      els.storeTagline.hidden = false;
-      els.storeTagline.textContent = tagline;
-    } else {
-      els.storeTagline.hidden = true;
-      els.storeTagline.textContent = "";
+  function renderMeta(store, count) {
+    const parts = [];
+    parts.push(`<span>📍 Bakı</span>`);
+    parts.push(`<span>🛍 ${count} model</span>`);
+    const ig = instagramHref(store.instagram);
+    if (ig) parts.push(`<a href="${ig}" target="_blank" rel="noopener noreferrer">Instagram</a>`);
+    const waDigits = String(store.whatsapp || "").replace(/\D/g, "");
+    if (waDigits) {
+      parts.push(
+        `<a href="https://wa.me/${waDigits}" target="_blank" rel="noopener noreferrer">WhatsApp</a>`,
+      );
     }
+    els.storeMeta.innerHTML = parts.join("");
+    els.storeMeta.hidden = false;
+
+    const hint = shareUrl.replace(/^https?:\/\//, "");
+    els.linkHint.innerHTML = `🔗 ${hint}`;
+    els.linkHint.hidden = false;
+  }
+
+  function renderHero(store, productCount) {
+    const name = (store.name || store.slug || "Mağaza").trim();
+    const tagline =
+      (store.tagline || "").trim() || "Saatları seçin, əlinizdə yoxlayın və sifariş edin.";
+    const logoUrl = (store.logoUrl || "").trim();
+    const theme = store.theme || {};
+    const heroUrl = (theme.heroUrl || "").trim();
+
+    applyTheme(theme);
+    els.storeName.textContent = name;
+    els.storeTagline.textContent = tagline;
+    setDocumentTitle(name);
+    renderMeta(store, productCount);
 
     const initial = (name.charAt(0) || "V").toUpperCase();
     els.storeLogoFallback.textContent = initial;
     els.storeLogoFallback.hidden = false;
-
     const existing = els.storeLogo.querySelector("img");
     if (existing) existing.remove();
 
@@ -140,6 +145,21 @@
       els.storeLogo.appendChild(img);
     }
 
+    els.page.classList.toggle("has-hero-media", Boolean(heroUrl));
+    els.hero.classList.toggle("vitrine-hero--campaign", Boolean(heroUrl));
+    if (heroUrl) {
+      els.heroMedia.hidden = false;
+      els.heroImg.src = heroUrl;
+      els.heroImg.onerror = () => {
+        els.heroMedia.hidden = true;
+        els.page.classList.remove("has-hero-media");
+        els.hero.classList.remove("vitrine-hero--campaign");
+      };
+    } else {
+      els.heroMedia.hidden = true;
+      els.heroImg.removeAttribute("src");
+    }
+
     requestAnimationFrame(() => els.hero.classList.add("is-in"));
   }
 
@@ -156,120 +176,148 @@
           io.unobserve(entry.target);
         });
       },
-      { rootMargin: "0px 0px -8% 0px", threshold: 0.12 }
+      { rootMargin: "0px 0px -8% 0px", threshold: 0.08 },
     );
     nodes.forEach((node, i) => {
-      node.style.transitionDelay = `${Math.min(i, 8) * 55}ms`;
+      node.style.transitionDelay = `${Math.min(i, 8) * 45}ms`;
       io.observe(node);
     });
   }
 
-  function productCard(product, index) {
+  function productCard(product, storeName, index) {
     const name = (product.name || product.sku || "Məhsul").trim();
     const price = formatPrice(product.price);
-    const thumb = (product.thumbnail || "").trim();
-    const tryOnUrl = (product.tryOnUrl || product.productUrl || "").trim();
+    const thumb = (product.thumbnail || (product.photos && product.photos[0]) || "").trim();
+    const tryOnUrl = (product.tryOnUrl || "").trim();
+    const brand = brandFromName(name);
     const initial = (name.charAt(0) || "·").toUpperCase();
 
     const article = document.createElement("article");
-    article.className = "sv-card";
+    article.className = "product-card";
     article.setAttribute("role", "listitem");
-    article.style.transitionDelay = `${Math.min(index, 8) * 55}ms`;
+    article.style.transitionDelay = `${Math.min(index, 8) * 45}ms`;
 
     const media = document.createElement("div");
-    media.className = "sv-card-media";
+    media.className = "product-image";
+
+    const mediaLink = document.createElement(tryOnUrl ? "a" : "div");
+    mediaLink.className = "product-image-link";
+    if (tryOnUrl) {
+      mediaLink.href = tryOnUrl;
+      mediaLink.setAttribute("aria-label", `${name} — əlində yoxla`);
+    }
 
     if (thumb) {
       const img = document.createElement("img");
+      img.className = "product-photo";
       img.src = thumb;
       img.alt = name;
       img.loading = "lazy";
       img.decoding = "async";
       img.addEventListener("error", () => {
         img.remove();
-        const ph = document.createElement("div");
-        ph.className = "sv-card-placeholder";
+        const ph = document.createElement("span");
+        ph.className = "product-photo-fallback";
         ph.textContent = initial;
         ph.setAttribute("aria-hidden", "true");
-        media.appendChild(ph);
+        mediaLink.appendChild(ph);
       });
-      media.appendChild(img);
+      mediaLink.appendChild(img);
     } else {
-      const ph = document.createElement("div");
-      ph.className = "sv-card-placeholder";
+      const ph = document.createElement("span");
+      ph.className = "product-photo-fallback";
       ph.textContent = initial;
       ph.setAttribute("aria-hidden", "true");
-      media.appendChild(ph);
+      mediaLink.appendChild(ph);
+    }
+    media.appendChild(mediaLink);
+
+    if (tryOnUrl) {
+      const tryBtn = document.createElement("a");
+      tryBtn.className = "card-action";
+      tryBtn.href = tryOnUrl;
+      tryBtn.setAttribute("aria-label", "Əlində yoxla");
+      tryBtn.innerHTML =
+        '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 10a3 3 0 1 0 6 0 3 3 0 0 0-6 0Z" stroke="currentColor" stroke-width="1.6"/><path d="M4 20c1.6-3 4-4.5 8-4.5s6.4 1.5 8 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><rect x="3" y="4" width="18" height="16" rx="4" stroke="currentColor" stroke-width="1.6"/></svg>';
+      media.appendChild(tryBtn);
     }
 
-    const body = document.createElement("div");
-    body.className = "sv-card-body";
-
-    const meta = document.createElement("div");
-    meta.className = "sv-card-meta";
-
+    const info = document.createElement("div");
+    info.className = "product-info";
+    if (brand) {
+      const brandEl = document.createElement("span");
+      brandEl.className = "product-brand";
+      brandEl.textContent = brand;
+      info.appendChild(brandEl);
+    }
     const title = document.createElement("h3");
-    title.className = "sv-card-name";
+    title.className = "product-name";
     title.textContent = name;
-    meta.appendChild(title);
+    info.appendChild(title);
 
     if (price) {
-      const priceEl = document.createElement("p");
-      priceEl.className = "sv-card-price";
+      const priceEl = document.createElement("span");
+      priceEl.className = "product-price";
       priceEl.textContent = price;
-      meta.appendChild(priceEl);
+      info.appendChild(priceEl);
     }
 
-    const cta = document.createElement(tryOnUrl ? "a" : "button");
-    cta.className = "sv-card-cta";
-    cta.textContent = "Yoxla";
-    if (tryOnUrl) {
-      // Same-tab shopper try-on (eynek-like); never open admin /watch lab.
-      cta.href = tryOnUrl;
-    } else {
-      cta.type = "button";
-      cta.disabled = true;
-      cta.setAttribute("aria-disabled", "true");
-      cta.title = "Sınaq linki hazır deyil";
-    }
+    const seller = document.createElement("p");
+    seller.className = "product-seller";
+    seller.textContent = `Satıcı: ${storeName}`;
+    info.appendChild(seller);
 
-    body.appendChild(meta);
-    body.appendChild(cta);
+    const cta = document.createElement(tryOnUrl ? "a" : "span");
+    cta.className = tryOnUrl ? "product-cta" : "product-cta is-disabled";
+    cta.textContent = tryOnUrl ? "Əlində yoxla" : "Tezliklə";
+    if (tryOnUrl) cta.href = tryOnUrl;
+    info.appendChild(cta);
+
     article.appendChild(media);
-    article.appendChild(body);
+    article.appendChild(info);
     return article;
   }
 
-  function renderProducts(products) {
+  function renderProducts(products, storeName) {
     const list = Array.isArray(products) ? products : [];
     els.productGrid.innerHTML = "";
-
     if (!list.length) {
-      showStatus(
-        "Vitrin boşdur",
-        "Bu mağazada hələ göstəriləcək məhsul yoxdur. Biraz sonra yenidən baxın."
-      );
+      showStatus("Hələ məhsul yoxdur", "Mağaza məhsulları təsdiqlənəndə burada görünəcək.");
       return;
     }
-
     hideStatus();
-    els.productCount.hidden = false;
-    els.productCount.textContent = `${list.length} məhsul`;
-
-    const cards = list.map((p, i) => productCard(p, i));
+    const cards = list.map((p, i) => productCard(p, storeName, i));
     cards.forEach((card) => els.productGrid.appendChild(card));
     observeCards(cards);
   }
 
+  async function copyShareLink() {
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      els.shareLabel.textContent = "Kopyalandı";
+      els.shareBtn.classList.add("is-copied");
+      window.setTimeout(() => {
+        els.shareLabel.textContent = "Linki kopyala";
+        els.shareBtn.classList.remove("is-copied");
+      }, 2000);
+    } catch (_) {
+      /* ignore */
+    }
+  }
+
+  els.shareBtn.addEventListener("click", () => {
+    void copyShareLink();
+  });
+
   async function loadStore(slug) {
+    shareUrl = `${location.origin}/s/${encodeURIComponent(slug || "")}`;
     if (!slug) {
       els.storeName.textContent = "Mağaza tapılmadı";
       setDocumentTitle("");
       requestAnimationFrame(() => els.hero.classList.add("is-in"));
-      setupWhatsApp("", DEFAULT_WA);
       showStatus(
         "Ünvan natamamdır",
-        "Düzgün mağaza linki belə görünür: /s/magaza-adi. Satıcıdan yeni link istəyin."
+        "Düzgün mağaza linki belə görünür: /s/magaza-adi. Satıcıdan yeni link istəyin.",
       );
       return;
     }
@@ -283,31 +331,28 @@
         els.storeName.textContent = "Mağaza tapılmadı";
         setDocumentTitle("");
         requestAnimationFrame(() => els.hero.classList.add("is-in"));
-        setupWhatsApp("", DEFAULT_WA);
         showStatus(
           "Bu vitrin mövcud deyil",
-          "Link səhv ola bilər və ya mağaza VİTRİN planında deyil. Satıcı ilə əlaqə saxlayın."
+          "Link səhv ola bilər və ya mağaza VİTRİN planında deyil. Satıcı ilə əlaqə saxlayın.",
         );
         return;
       }
 
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
       const data = await res.json();
-      renderHero(data || {});
-      setupWhatsApp((data && data.name) || slug, (data && data.whatsapp) || DEFAULT_WA);
-      renderProducts((data && data.products) || []);
+      const products = (data && data.products) || [];
+      shareUrl = `${location.origin}/s/${encodeURIComponent(data.slug || slug)}`;
+      renderHero(data || {}, products.length);
+      renderProducts(products, (data && data.name) || slug);
     } catch (err) {
       console.warn("seller-vitrin load failed", err);
       els.storeName.textContent = slug;
       setDocumentTitle(slug);
       requestAnimationFrame(() => els.hero.classList.add("is-in"));
-      setupWhatsApp(slug, DEFAULT_WA);
       showStatus(
         "Vitrin hazırda açıla bilmir",
-        "Şəbəkə və ya xidmət müvəqqəti cavab vermir. Səhifəni yeniləyin və ya bir az sonra yenidən cəhd edin."
+        "Şəbəkə və ya xidmət müvəqqəti cavab vermir. Səhifəni yeniləyin və ya bir az sonra yenidən cəhd edin.",
       );
     }
   }

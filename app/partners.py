@@ -31,6 +31,7 @@ from app.storage import (
     delete_product,
     ensure_store,
     find_store_id_for_partner_login,
+    set_public_vitrin_plan,
     get_product,
     get_store,
     issue_partner_token,
@@ -213,8 +214,9 @@ def _partner_product(m: dict, base: str = "", buy_enabled: bool | None = None) -
         out["rejectReason"] = m["rejectReason"]
     if buy_enabled is not None:
         out["buyEnabled"] = bool(buy_enabled)
-    # Try-on / QR only when approved and a 3D (or VTO) model exists.
-    if live and has_model:
+    # Try-on / QR when approved + model exists (demo-watch uses bundled GLB).
+    demo_watch = store_id == "demo-watch" or str(sku).startswith("dw-")
+    if live and (has_model or (demo_watch and category == "saat")):
         out["tryOnUrl"] = _try_on_url(store_id, sku, category)
     return out
 
@@ -271,10 +273,27 @@ def _jpeg_or_png_to_jpeg(data: bytes) -> bytes:
 
 
 def seed_partner_demo() -> None:
-    """No longer seeds a demo partner login. Clears leftover demo-watch partner access."""
+    """Public /s/demo-watch vitrin without seller login (Partner ol axını ayrıdır)."""
+    ensure_store("demo-watch", "Demo Watch")
     if get_store("demo-watch"):
         clear_partner_login("demo-watch")
-        log.info("Cleared partner login for demo-watch (Partner ol axını aktivdir)")
+    set_public_vitrin_plan("demo-watch", public_slug="demo-watch", buy_enabled=True)
+    set_store_commerce(
+        "demo-watch",
+        name="Demo Watch",
+        tagline="Online saat vitrini",
+        buy_enabled=True,
+        theme={
+            "skin": "minimal",
+            "bg": "#f7f6f2",
+            "card": "#ffffff",
+            "text": "#161614",
+            "accent": "#bfd630",
+            "font": "Manrope",
+            "heroOverlay": 0.28,
+        },
+    )
+    log.info("Public demo-watch vitrin hazırdır (/s/demo-watch)")
 
 
 def _page(name: str, missing: str) -> FileResponse:

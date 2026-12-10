@@ -962,3 +962,22 @@ def set_partner_email(store_id: str, email: str) -> None:
             raise KeyError(store_id)
         stores[store_id]["partnerEmail"] = (email or "").strip().lower()[:160]
         _write_stores(stores)
+
+
+def set_public_vitrin_plan(store_id: str, *, public_slug: str = "", buy_enabled: bool = True) -> None:
+    """Expose a store on /s/{slug} without partner portal credentials."""
+    plan = "vitrin"
+    slug = (public_slug or store_id).strip().lower()
+    if not valid_public_slug(slug):
+        raise ValueError("Slug: kiçik hərf, rəqəm və '-' (2-48 simvol).")
+    with _lock:
+        stores = _read_stores()
+        if store_id not in stores:
+            raise KeyError(store_id)
+        for sid, other in stores.items():
+            if sid != store_id and (other.get("publicSlug") or "").lower() == slug:
+                raise ValueError("Bu slug artıq istifadə olunur.")
+        stores[store_id]["plan"] = plan
+        stores[store_id]["publicSlug"] = slug
+        stores[store_id]["buyEnabled"] = bool(buy_enabled)
+        _write_stores(stores)
