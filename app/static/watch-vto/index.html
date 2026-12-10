@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#111820" />
     <title>Saatı biləyində sına</title>
-    <link rel="stylesheet" href="/static/watch-vto/watch.css?v=20" />
+    <link rel="stylesheet" href="/static/watch-vto/watch.css?v=22" />
     <script type="importmap">
       { "imports": {
         "three": "/static/vendor/three/build/three.module.js",
@@ -27,6 +27,11 @@
         <div class="camera-bar">
           <button type="button" class="btn primary" id="rear" disabled>Arxa kamera</button>
           <button type="button" class="btn" id="front" disabled>Ön kamera</button>
+          <label class="btn file cam-file" id="mediaLabel" title="Şəkil və ya video yüklə">
+            <span class="cam-upload" aria-hidden="true">⬆</span>
+            <span class="visually-hidden">Yüklə</span>
+            <input id="media" type="file" accept="image/*,video/*" disabled />
+          </label>
           <button type="button" class="btn" id="stopCam" disabled>3D baxışa qayıt</button>
         </div>
       </section>
@@ -39,7 +44,7 @@
         </section>
         <section class="card">
           <h2>2. Biləyində sına</h2>
-          <p class="muted">Əlini açıq saxla; bilək və barmaq oynaqları görünsün. Əvvəl əlinin üstünü kameraya tut, sonra qolunu yavaşca çevir.</p>
+          <p class="muted">Canlı kamera, şəkil və ya video ilə sına. Əlini açıq saxla; bilək və barmaq oynaqları görünsün.</p>
           <label class="check"><input id="autoFit" type="checkbox" checked /> Kəməri biləyə avtomatik oturt</label>
           <p id="fitState" class="muted small">Model seçiləndə kəmərin daxili dəliyi yoxlanacaq.</p>
           <p class="muted small">Kəmər qol boyunca görünürsə, saatı 90° çevir:</p>
@@ -87,10 +92,10 @@
           <button type="button" class="btn full" id="export" disabled>Hazır GLB-ni endir</button>
           <p class="muted small">İstiqamət və model ölçüləri GLB-yə yazılır. Alıcı həmin faylı yükləyib kameranı aça bilər. Sənin bilək enin fayla yazılmır.</p>
         </details>
-        <p class="privacy">Kamera görüntüsü və seçdiyin model bu səhifədən serverə göndərilmir.</p>
+        <p class="privacy">Kamera, şəkil, video və seçdiyin model bu səhifədən serverə göndərilmir.</p>
         <p id="error" class="error" role="alert" hidden></p>
       </aside>
     </main>
-    <script type="module" src="/static/watch-vto/entry.js?v=18"></script>
+    <script type="module" src="/static/watch-vto/entry.js?v=22"></script>
   </body>
 </html>

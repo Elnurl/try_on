@@ -1,4 +1,4 @@
-import { createWatchTryOn } from "./watch-engine.js?v=31.5";
+import { createWatchTryOn } from "./watch-engine.js?v=31.8.1";
 import { DEFAULT_PROFILE, inspectGlb, prepareGlb, validateProfile, resolveModelProfile } from "../model-profile.js?v=23";
 
 const $ = (id) => document.getElementById(id);
@@ -30,6 +30,7 @@ function setEnabled() {
   const ready = !!source && !!engine && !loading;
   $("rear").disabled = !ready || starting;
   $("front").disabled = !ready || starting;
+  $("media").disabled = !ready || starting;
   $("stopCam").disabled = !engine || (engine.getStatus().mode !== "live" && !starting);
   ["save", "export", "reset", "saveDirection"].forEach((id) => { $(id).disabled = !ready; });
   document.querySelectorAll("[data-turn]").forEach((button) => { button.disabled = !ready; });
@@ -39,9 +40,9 @@ function setEnabled() {
 function onStatus(detail) {
   $("status").textContent = detail.message || labels[detail.status] || detail.status;
   const live = detail.mode === "live";
-  $("modeLabel").textContent = live ? "Canlı kamera" : "3D baxış · sürüşdürərək çevir";
+  $("modeLabel").textContent = live ? "Canlı sınaq" : "3D baxış · sürüşdürərək çevir";
   $("metrics").hidden = !live;
-  if (!live) $("performance").textContent = "v31.5 · Canlı kamera açıldıqda yenidən ölçüləcək.";
+  if (!live) $("performance").textContent = "v31.8.1 · Kamera, şəkil və video.";
   $("hint").hidden = live && ["hand", "hand-arm"].includes(detail.status);
   $("hint").textContent = live
     ? "Əlini açıq saxla; bilək görünsün. Qolunu yavaşca çevir."
@@ -128,7 +129,7 @@ canvas.addEventListener("watch-metrics", (event) => {
   const modelStatus = { original: "orijinal keyfiyyət", ready: "hazır", preparing: "hazırlanır", unchanged: "orijinal",
     unavailable: "optimallaşdırma açıla bilmədi", disposed: "bağlıdır" }[model?.status] || "—";
   $("performance").textContent = [
-    "v31.5", `əl ${delegates?.hand || "—"}: ${ms(timing?.handMs)}`,
+    "v31.8.1", `əl ${delegates?.hand || "—"}: ${ms(timing?.handMs)}`,
     `maska ${delegates?.skin || "—"}: ${ms(timing?.skinMs)}`,
     `kadr hazırlığı: ${ms(timing?.captureMs)}`, `ümumi ötürmə: ${ms(timing?.roundTripMs)}`,
     `oturuş/örtülmə: ${ms(frameProcessMs)}`, `çəkim əmrləri: ${ms(renderSubmitMs)}`,
@@ -258,7 +259,7 @@ $("export").addEventListener("click", () => {
     showError(error.message || String(error));
   }
 });
-async function start(facingMode) {
+async function beginTryOn(run) {
   if (!engine || !source || starting) return;
   try {
     engine.configure(readForm());
@@ -267,7 +268,7 @@ async function start(facingMode) {
     showError();
     $("axes").checked = false;
     engine.setOptions({ showAxes: false });
-    await engine.startCamera({ facingMode });
+    await run();
   } catch (error) {
     showError(cameraError(error));
   } finally {
@@ -275,8 +276,16 @@ async function start(facingMode) {
     setEnabled();
   }
 }
-$("rear").addEventListener("click", () => start("environment"));
-$("front").addEventListener("click", () => start("user"));
+$("rear").addEventListener("click", () => beginTryOn(() => engine.startCamera({ facingMode: "environment" })));
+$("front").addEventListener("click", () => beginTryOn(() => engine.startCamera({ facingMode: "user" })));
+$("media").addEventListener("change", async () => {
+  const file = $("media").files?.[0];
+  $("media").value = "";
+  if (!file) return;
+  const kind = file.type.startsWith("video/") || /\.(mp4|webm|mov|m4v|avi)$/i.test(file.name)
+    ? "video" : "photo";
+  await beginTryOn(() => kind === "video" ? engine.startVideoFile(file) : engine.startPhoto(file));
+});
 $("stopCam").addEventListener("click", () => engine?.stopCamera());
 window.addEventListener("pagehide", (event) => {
   if (event.persisted) engine?.stopCamera();

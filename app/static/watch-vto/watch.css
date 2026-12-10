@@ -28,6 +28,10 @@ h3 { font-size: 13px; margin: 20px 0 6px; }
 .empty p { color: var(--muted); max-width: 320px; margin: 12px auto; }
 .hint { position: absolute; bottom: 86px; left: 50%; transform: translateX(-50%); max-width: 90%; width: max-content; margin: 0; padding: 10px 16px; border-radius: 12px; background: #101923da; color: #e5eef5; text-align: center; pointer-events: none; font-size: 12px; }
 .camera-bar { position: absolute; bottom: 20px; left: 16px; right: 16px; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.camera-bar .cam-file { width: auto; min-width: 44px; padding: 10px 12px; }
+.camera-bar .cam-file input:disabled { cursor: not-allowed; }
+.cam-upload { font-size: 18px; line-height: 1; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); border: 0; }
 .sidebar { display: grid; gap: 14px; min-width: 0; }
 .card { background: var(--panel); padding: 20px; border: 1px solid var(--line); border-radius: 16px; }
 .muted { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }

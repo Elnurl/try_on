@@ -86,6 +86,7 @@ export async function createWatchTryOn(canvas) {
   let opening = null, openingKey = "", occlusionOpening = null;
   const anatomyByHand = new Map();
   let video = null, videoTexture = null, mirror = false, presented = null, presentationContext = null;
+  let mediaKind = "camera", mediaUrl = "", stillSource = null;
   let presentationBitmap = null, presentationIsBitmap = false;
   let liveTexture = null, presentationTexture = null;
   let videoSize = "";
@@ -122,14 +123,20 @@ export async function createWatchTryOn(canvas) {
     const h = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 600;
     return { planeW: h * width / height, planeH: h };
   }
+  function mediaWidth() {
+    return video?.videoWidth || stillSource?.width || width;
+  }
+  function mediaHeight() {
+    return video?.videoHeight || stillSource?.height || height;
+  }
   function crop() {
     const processed = presented && videoTexture === presentationTexture;
-    return coverTransform((processed && presented.width) || video?.videoWidth || width,
-      (processed && presented.height) || video?.videoHeight || height, width, height);
+    return coverTransform((processed && presented.width) || mediaWidth(),
+      (processed && presented.height) || mediaHeight(), width, height);
   }
   function updateVideoCrop() {
     if (!videoTexture) return;
-    videoSize = `${video.videoWidth}x${video.videoHeight}`;
+    videoSize = `${mediaWidth()}x${mediaHeight()}`;
     const c = crop();
     // ImageBitmap ignores Texture.flipY. Correct its native upload orientation
     // in UVs without copying the exact source frame through another 2D canvas.
@@ -282,10 +289,20 @@ export async function createWatchTryOn(canvas) {
     presentationBitmap = null;
     presentationIsBitmap = false;
     if (video) {
+      video.pause?.();
       video.srcObject?.getTracks().forEach((track) => track.stop());
       video.srcObject = null;
+      if (mediaUrl) {
+        try { video.removeAttribute("src"); video.load(); } catch { /* ignore */ }
+      }
       video = null;
     }
+    if (mediaUrl) {
+      URL.revokeObjectURL(mediaUrl);
+      mediaUrl = "";
+    }
+    stillSource = null;
+    mediaKind = "camera";
     liveTexture?.dispose();
     presentationTexture?.dispose();
     liveTexture = presentationTexture = null;
@@ -296,6 +313,50 @@ export async function createWatchTryOn(canvas) {
     bgMaterial.map = null;
     bgMaterial.color.set(0x111820);
     bgMaterial.needsUpdate = true;
+  }
+  function beginLive(generation, { mirrored = false, kind = "camera" } = {}) {
+    mediaKind = kind;
+    mirror = mirrored;
+    if (hands.submitFrame && video) {
+      presented = document.createElement("canvas");
+      presented.width = Math.max(1, video.videoWidth || stillSource?.width || 640);
+      presented.height = Math.max(1, video.videoHeight || stillSource?.height || 480);
+      presentationContext = presented.getContext("2d", { alpha: false });
+    }
+    if (stillSource && !video) {
+      liveTexture = new THREE.CanvasTexture(stillSource);
+    } else {
+      liveTexture = new THREE.VideoTexture(video);
+    }
+    videoTexture = liveTexture;
+    videoTexture.colorSpace = THREE.SRGBColorSpace;
+    bgMaterial.map = videoTexture;
+    bgMaterial.color.set(0xffffff);
+    bgMaterial.needsUpdate = true;
+    mode = "live";
+    pixelRatio = previewPixelRatio;
+    renderer.setPixelRatio(pixelRatio);
+    renderDirty = true;
+    controls.enabled = false;
+    camera.position.set(0, 0, 600);
+    camera.lookAt(0, 0, 0);
+    watch.visible = false;
+    lastVideoTime = -1;
+    lastSeen = -Infinity;
+    lastPacketAt = -Infinity;
+    lastWarning = "";
+    lastArmAt = -Infinity;
+    lastMetrics = performance.now();
+    frames = 0;
+    renderFrames = 0;
+    lastTiming = null;
+    frameProcessMs = renderSubmitMs = 0;
+    trackingErrors = 0;
+    anatomyByHand.clear();
+    updateVideoCrop();
+    ensureArm();
+    setStatus("tracking");
+    return generation === cameraGeneration && !disposed;
   }
   function stopCamera() {
     cameraGeneration++;
@@ -375,45 +436,70 @@ export async function createWatchTryOn(canvas) {
       stream.getVideoTracks()[0].addEventListener("ended", () => {
         if (video === candidate) stopCamera();
       }, { once: true });
-      mirror = (stream.getVideoTracks()[0].getSettings().facingMode || facingMode) === "user";
-      if (hands.submitFrame) {
-        presented = document.createElement("canvas");
-        presented.width = Math.max(1, video.videoWidth);
-        presented.height = Math.max(1, video.videoHeight);
-        presentationContext = presented.getContext("2d", { alpha: false });
+      const mirrored = (stream.getVideoTracks()[0].getSettings().facingMode || facingMode) === "user";
+      return beginLive(generation, { mirrored, kind: "camera" });
+    } catch (error) {
+      if (generation === cameraGeneration && !disposed) stopCamera();
+      throw error;
+    }
+  }
+  async function startVideoFile(file) {
+    if (!modelMount) throw new Error("Əvvəl GLB yüklə.");
+    if (!file) throw new Error("Video faylı seç.");
+    stopCamera();
+    const generation = cameraGeneration;
+    setStatus("loading-hand");
+    try {
+      await ensureHands();
+      if (disposed || generation !== cameraGeneration) return false;
+      if (hands.warning) emit("watch-warning", { message: hands.warning });
+      setStatus("camera");
+      mediaUrl = URL.createObjectURL(file);
+      const candidate = document.createElement("video");
+      candidate.playsInline = true;
+      candidate.muted = true;
+      candidate.loop = true;
+      candidate.preload = "auto";
+      candidate.src = mediaUrl;
+      video = candidate;
+      await new Promise((resolve, reject) => {
+        candidate.onloadeddata = () => resolve();
+        candidate.onerror = () => reject(new Error("Video açıla bilmədi."));
+      });
+      await candidate.play();
+      if (disposed || generation !== cameraGeneration) return false;
+      return beginLive(generation, { mirrored: false, kind: "video" });
+    } catch (error) {
+      if (generation === cameraGeneration && !disposed) stopCamera();
+      throw error;
+    }
+  }
+  async function startPhoto(file) {
+    if (!modelMount) throw new Error("Əvvəl GLB yüklə.");
+    if (!file) throw new Error("Şəkil faylı seç.");
+    if (typeof createImageBitmap !== "function") throw new Error("Bu brauzer şəkil sınağını dəstəkləmir.");
+    stopCamera();
+    const generation = cameraGeneration;
+    setStatus("loading-hand");
+    try {
+      await ensureHands();
+      if (disposed || generation !== cameraGeneration) return false;
+      if (hands.warning) emit("watch-warning", { message: hands.warning });
+      setStatus("camera");
+      const bitmap = await createImageBitmap(file);
+      if (disposed || generation !== cameraGeneration) {
+        bitmap.close();
+        return false;
       }
-      // Keep camera preview live while GPU shaders/models warm up. A matched
-      // presentation texture is allocated only after a usable result arrives.
-      liveTexture = new THREE.VideoTexture(video);
-      videoTexture = liveTexture;
-      videoTexture.colorSpace = THREE.SRGBColorSpace;
-      bgMaterial.map = videoTexture;
-      bgMaterial.color.set(0xffffff);
-      bgMaterial.needsUpdate = true;
-      mode = "live";
-      pixelRatio = previewPixelRatio;
-      renderer.setPixelRatio(pixelRatio);
-      renderDirty = true;
-      controls.enabled = false;
-      camera.position.set(0, 0, 600);
-      camera.lookAt(0, 0, 0);
-      watch.visible = false;
-      lastVideoTime = -1;
-      lastSeen = -Infinity;
-      lastPacketAt = -Infinity;
-      lastWarning = "";
-      lastArmAt = -Infinity;
-      lastMetrics = performance.now();
-      frames = 0;
-      renderFrames = 0;
-      lastTiming = null;
-      frameProcessMs = renderSubmitMs = 0;
-      trackingErrors = 0;
-      anatomyByHand.clear();
-      updateVideoCrop();
-      ensureArm();
-      setStatus("tracking");
-      return true;
+      const canvasSource = document.createElement("canvas");
+      canvasSource.width = Math.max(1, bitmap.width);
+      canvasSource.height = Math.max(1, bitmap.height);
+      canvasSource.getContext("2d", { alpha: false }).drawImage(bitmap, 0, 0);
+      bitmap.close();
+      stillSource = canvasSource;
+      video = null;
+      if (disposed || generation !== cameraGeneration) return false;
+      return beginLive(generation, { mirrored: false, kind: "photo" });
     } catch (error) {
       if (generation === cameraGeneration && !disposed) stopCamera();
       throw error;
@@ -628,7 +714,7 @@ export async function createWatchTryOn(canvas) {
     gpuTimer.poll();
     const w = canvas.clientWidth || 640, h = canvas.clientHeight || 480;
     if (w !== width || h !== height) resize(w, h);
-    if (mode === "live" && videoSize !== `${video.videoWidth}x${video.videoHeight}`) updateVideoCrop();
+    if (mode === "live" && videoSize !== `${mediaWidth()}x${mediaHeight()}`) updateVideoCrop();
     if (mode === "live" && hands?.takeFrame) {
       const packet = hands.takeFrame();
       if (packet) {
@@ -682,7 +768,14 @@ export async function createWatchTryOn(canvas) {
       updateVideoCrop();
       setStatus("tracking", "İzləmə gözlənilir… Kamera canlıdır.");
     }
-    if (mode === "live" && video?.readyState >= 2 && video.currentTime !== lastVideoTime) {
+    if (mode === "live" && mediaKind === "photo" && stillSource) {
+      // A still has no timeline; resubmit so tracking can settle on the wrist.
+      if (!hands?.submitFrame || hands.submitFrame(stillSource, Math.max(now, lastTimestamp + 0.01),
+        { useForearm: options.useForearm, hand: options.hand })) {
+        lastVideoTime = now;
+        if (!hands?.submitFrame) processFrame(now);
+      }
+    } else if (mode === "live" && video?.readyState >= 2 && video.currentTime !== lastVideoTime) {
       if (hands.submitFrame) {
         if (hands.submitFrame(video, Math.max(now, lastTimestamp + 0.01),
           { useForearm: options.useForearm, hand: options.hand })) lastVideoTime = video.currentTime;
@@ -692,7 +785,8 @@ export async function createWatchTryOn(canvas) {
       }
     }
     // Frozen camera frames must not leave the watch pinned indefinitely.
-    if (mode === "live" && hasPose && now - lastPacketAt > 700) {
+    // Photos keep resubmitting the same wrist, so a quiet packet gap is normal.
+    if (mode === "live" && mediaKind !== "photo" && hasPose && now - lastPacketAt > 700) {
       watch.visible = false;
       setStatus("no-hand");
     }
@@ -753,7 +847,7 @@ export async function createWatchTryOn(canvas) {
   resize(canvas.clientWidth || 640, canvas.clientHeight || 480);
   raf = requestAnimationFrame(loop);
   return {
-    setModel, configure, rotateModel, startCamera, stopCamera, setOptions, resize,
+    setModel, configure, rotateModel, startCamera, startVideoFile, startPhoto, stopCamera, setOptions, resize,
     getProfile: () => validateProfile(profile),
     getDefaultProfile: () => validateProfile(defaultProfile),
     hasOpening: () => !!opening,
