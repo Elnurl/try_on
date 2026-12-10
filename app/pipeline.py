@@ -19,7 +19,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
-PIPELINE_VERSION = 28
+PIPELINE_VERSION = 29
 log = logging.getLogger("vto.pipeline")
 MAX_SIDE = 1600
 DEFAULT_WIDTH_MM = 138.0
@@ -190,6 +190,7 @@ def _crop_temple_stubs(px: np.ndarray) -> np.ndarray:
             continue
         slope, icept = np.polyfit(ref_cols[ok], ref[ok], 1)
         # Preserve genuine upward-sweeping cat-eye frames (steep outward rise along ref_cols).
+        # Near-frame temples on cat-eye are removed by `_crop_near_frame_temples` via colour.
         outward_rise = -slope if is_left else slope
         if outward_rise < -0.18:
             continue
@@ -200,6 +201,104 @@ def _crop_temple_stubs(px: np.ndarray) -> np.ndarray:
         rows = np.arange(h, dtype=np.float32)[:, None]
         keep = np.clip(rows - line[None, :] + 1.5, 0, 1)
         out[:, zone_cols, 3] = (out[:, zone_cols, 3] * keep).astype(np.uint8)
+    return _crop_alpha(out)
+
+
+def _crop_near_frame_temples(px: np.ndarray) -> np.ndarray:
+    """Erase temple arms that sit against the front rim in the seller's front photo.
+
+    Folded temples often touch the endpiece in 2D; rembg keeps them and they become fake
+    VTO protrusions. On metal frames the ear-tip is dark while the rim is bright — clear dark
+    pixels in the upper-outer band that sit above the main lens line (cat-eye gold spikes do
+    not protect them). Detached outer-corner islands are dropped.
+    """
+    h, w = px.shape[:2]
+    out = px.copy()
+    alpha = out[..., 3]
+    solid = alpha > 80
+    if solid.sum() < 200:
+        return out
+    luma = out[..., :3].astype(np.float32).mean(axis=2)
+    opaque_luma = luma[solid]
+    # True metal highlight — not sunglass mid-grey (~80) and not a few silver rivets on black acetate.
+    bright = solid & (luma >= max(125.0, float(np.percentile(opaque_luma, 88)) - 5.0))
+    edge = np.zeros_like(solid)
+    ew = max(8, int(w * 0.12))
+    edge[:, :ew] = solid[:, :ew]
+    edge[:, w - ew :] = solid[:, w - ew :]
+    edge_luma = luma[edge]
+    # Use upper-quartile of the outer band so dark folded temples don't hide a gold rim.
+    use_bright = (
+        bright.sum() >= max(60, int(0.02 * solid.sum()))
+        and edge_luma.size >= 50
+        and float(np.percentile(edge_luma, 75)) >= 140.0
+    )
+
+    # Main front top from the central span (lens/rim), ignoring outer cat-eye spikes & temples.
+    top_all = np.where(solid.any(axis=0), solid.argmax(axis=0).astype(np.float32), float(h))
+    c0, c1 = int(w * 0.28), int(w * 0.72)
+    mid = top_all[c0:c1]
+    mid = mid[mid < h]
+    if len(mid) < 8:
+        return out
+    main_top = float(np.median(mid))
+
+    # Dark acetate frames have no safe colour cue — nibbling the top rim opens lens holes
+    # into the background. Only the metal (bright-rim) path strips dark ear-tips here.
+    if use_bright:
+        zone = max(14, int(w * 0.32))
+        tip_depth = max(8.0, 0.07 * h)
+        dt = cv2.distanceTransform(solid.astype(np.uint8), cv2.DIST_L2, 5)
+        for x0, x1 in ((0, zone), (w - zone, w)):
+            local_top = np.full(x1 - x0, main_top, np.float32)
+            for i, x in enumerate(range(x0, x1)):
+                ys = np.flatnonzero(bright[:, x])
+                if len(ys):
+                    local_top[i] = float(ys[0])
+            local_top = _smooth(local_top, max(7, int((x1 - x0) * 0.08) | 1))
+            for i, x in enumerate(range(x0, x1)):
+                rows = np.arange(h)
+                # Ear-tips are matte black/grey; gold rim is >> 120. Keep cut below lens mid-grey.
+                dark = solid[:, x] & (luma[:, x] < 95.0)
+                # Never carve the deep lens body — only silhouette tips (low dt) / above the lens line.
+                clear = dark & (rows < main_top + 1.0)
+                clear |= dark & (rows < main_top + tip_depth) & (dt[:, x] <= 4.0)
+                # Under a gold cat-eye spike: still only thin dark tips, not the lens fill.
+                clear |= dark & (rows < local_top[i] + tip_depth) & (dt[:, x] <= 4.0)
+                # Tiny detached tips with a small gap (not a lens opening).
+                ys = np.flatnonzero(solid[:, x])
+                if len(ys):
+                    cuts = np.flatnonzero(np.diff(ys) > 1)
+                    starts = np.r_[ys[0], ys[cuts + 1]]
+                    ends = np.r_[ys[cuts], ys[-1]]
+                    if len(starts) >= 2 and ends[0] < main_top + tip_depth:
+                        top_h = int(ends[0] - starts[0] + 1)
+                        gap = int(starts[1] - ends[0] - 1)
+                        if top_h <= max(12, int(0.09 * h)) and gap <= max(8, int(0.045 * h)):
+                            clear |= (rows >= starts[0]) & (rows <= ends[0])
+                alpha[clear, x] = 0
+
+    out[..., 3] = alpha
+    # Drop only tiny fully-detached flecks near the outer corners.
+    mask = (out[..., 3] > 40).astype(np.uint8)
+    n, labels, stats, cents = cv2.connectedComponentsWithStats(mask, 8)
+    if n > 2:
+        main = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+        main_area = float(stats[main, cv2.CC_STAT_AREA])
+        keep = np.zeros(n, bool)
+        keep[main] = True
+        for i in range(1, n):
+            if i == main:
+                continue
+            area = float(stats[i, cv2.CC_STAT_AREA])
+            cx, cy = float(cents[i][0]), float(cents[i][1])
+            near_edge = cx < w * 0.30 or cx > w * 0.70
+            near_top = cy < h * 0.55
+            if area >= max(120.0, main_area * 0.03):
+                keep[i] = True
+            elif not (near_edge and near_top and area < main_area * 0.02):
+                keep[i] = area >= 80
+        out[..., 3] = np.where(keep[labels] | (labels == 0), out[..., 3], 0)
     return _crop_alpha(out)
 
 
@@ -989,7 +1088,9 @@ def resolve_width(lenses: list[dict], sizes: Sizes) -> tuple[float, str]:
 
 def build_asset(front: Image.Image, sides: dict[str, Image.Image], sizes: Sizes) -> Asset:
     px, bg_method = remove_background(front)
-    px = _crop_temple_stubs(_crop_temple_tips(_crop_alpha(_drop_specks(px))))
+    px = _crop_near_frame_temples(
+        _crop_temple_stubs(_crop_temple_tips(_crop_alpha(_drop_specks(px))))
+    )
     h, w = px.shape[:2]
     if w < 120 or w / max(h, 1) < 1.2:
         raise PipelineError("Ön şəkil düz öndən olmalıdır: eynək tam görünsün, yan bucaqdan yox.")
