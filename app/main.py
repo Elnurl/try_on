@@ -451,6 +451,9 @@ def admin_stores():
         s["plan"] = profile.get("plan") or "vto"
         s["slug"] = profile.get("slug") or s["id"]
         s["hasPartnerLogin"] = bool(profile.get("hasPartnerLogin"))
+        s["partnerStatus"] = profile.get("partnerStatus") or ("approved" if profile.get("hasPartnerLogin") else "pending")
+        s["vtoEnabled"] = bool(profile.get("vtoEnabled"))
+        s["vitrinEnabled"] = bool(profile.get("vitrinEnabled"))
         s["buyEnabled"] = bool(profile.get("buyEnabled"))
         s["whatsapp"] = profile.get("whatsapp") or ""
         s["tagline"] = profile.get("tagline") or ""

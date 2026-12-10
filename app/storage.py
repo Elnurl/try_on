@@ -167,13 +167,31 @@ def store_for_key(key: str) -> str | None:
     return None
 
 
-PARTNER_PLANS = frozenset({"vto", "vitrin"})
+PARTNER_PLANS = frozenset({"vto", "vitrin", "both"})
+PARTNER_STATUSES = frozenset({"pending", "approved", "rejected"})
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,47}$")
 PARTNER_TOKEN_TTL = 7 * 24 * 3600
 
 
 def valid_public_slug(value: str) -> bool:
     return bool(SLUG_RE.match(value or ""))
+
+
+def normalize_partner_plan(plan: str | None) -> str:
+    value = (plan or "both").strip().lower()
+    if value in ("vto+vitrin", "all", "full"):
+        value = "both"
+    if value not in PARTNER_PLANS:
+        raise ValueError("Plan yalnız 'vto', 'vitrin' və ya 'both' ola bilər.")
+    return value
+
+
+def plan_has_vto(plan: str | None) -> bool:
+    return normalize_partner_plan(plan or "vto") in ("vto", "both")
+
+
+def plan_has_vitrin(plan: str | None) -> bool:
+    return normalize_partner_plan(plan or "vto") in ("vitrin", "both")
 
 
 def _hash_password(password: str) -> str:
@@ -183,18 +201,23 @@ def _hash_password(password: str) -> str:
 def set_partner_credentials(
     store_id: str,
     password: str,
-    plan: str = "vto",
+    plan: str = "both",
     public_slug: str = "",
+    *,
+    partner_status: str | None = None,
 ) -> dict:
-    """Set partner portal password, plan (vto|vitrin), and optional publicSlug."""
-    plan = (plan or "vto").strip().lower()
-    if plan not in PARTNER_PLANS:
-        raise ValueError("Plan yalnız 'vto' və ya 'vitrin' ola bilər.")
+    """Set partner portal password, plan (vto|vitrin|both), and optional publicSlug."""
+    plan = normalize_partner_plan(plan)
     if not password or len(password) < 6:
         raise ValueError("Partner parolu ən azı 6 simvol olmalıdır.")
     slug = (public_slug or store_id).strip().lower()
     if not valid_public_slug(slug):
         raise ValueError("Slug: kiçik hərf, rəqəm və '-' (2-48 simvol).")
+    status = None
+    if partner_status is not None:
+        status = (partner_status or "").strip().lower()
+        if status not in PARTNER_STATUSES:
+            raise ValueError("Partner status yalnız pending, approved və ya rejected ola bilər.")
     with _lock:
         stores = _read_stores()
         if store_id not in stores:
@@ -205,6 +228,69 @@ def set_partner_credentials(
         stores[store_id]["partnerPasswordHash"] = _hash_password(password)
         stores[store_id]["plan"] = plan
         stores[store_id]["publicSlug"] = slug
+        if status is not None:
+            stores[store_id]["partnerStatus"] = status
+        elif "partnerStatus" not in stores[store_id]:
+            stores[store_id]["partnerStatus"] = "approved"
+        _write_stores(stores)
+    return partner_profile(store_id)  # type: ignore[return-value]
+
+
+def register_partner(
+    store_id: str,
+    password: str,
+    name: str = "",
+    plan: str = "both",
+    public_slug: str = "",
+) -> tuple[dict, str]:
+    """Self-serve signup: create store + partner login. Returns (profile, api_key)."""
+    store_id = (store_id or "").strip().lower()
+    if not valid_store_id(store_id):
+        raise ValueError("Mağaza ID: kiçik hərf, rəqəm və '-' (2-48 simvol).")
+    if get_store(store_id):
+        raise ValueError("Bu mağaza ID artıq mövcuddur.")
+    plan = normalize_partner_plan(plan)
+    display = (name or store_id).strip()[:120] or store_id
+    slug = (public_slug or store_id).strip().lower()
+    api_key = create_store(store_id, display)
+    try:
+        profile = set_partner_credentials(
+            store_id,
+            password,
+            plan=plan,
+            public_slug=slug,
+            partner_status="pending",
+        )
+    except Exception:
+        # Best-effort cleanup if credential setup fails after store create.
+        with _lock:
+            stores = _read_stores()
+            stores.pop(store_id, None)
+            _write_stores(stores)
+        raise
+    return profile, api_key
+
+
+def set_partner_plan(store_id: str, plan: str) -> dict:
+    plan = normalize_partner_plan(plan)
+    with _lock:
+        stores = _read_stores()
+        if store_id not in stores:
+            raise KeyError(store_id)
+        stores[store_id]["plan"] = plan
+        _write_stores(stores)
+    return partner_profile(store_id)  # type: ignore[return-value]
+
+
+def set_partner_status(store_id: str, status: str) -> dict:
+    status = (status or "").strip().lower()
+    if status not in PARTNER_STATUSES:
+        raise ValueError("Partner status yalnız pending, approved və ya rejected ola bilər.")
+    with _lock:
+        stores = _read_stores()
+        if store_id not in stores:
+            raise KeyError(store_id)
+        stores[store_id]["partnerStatus"] = status
         _write_stores(stores)
     return partner_profile(store_id)  # type: ignore[return-value]
 
@@ -240,22 +326,41 @@ def _normalize_theme(raw: dict | None) -> dict:
     }
 
 
+def partner_status(store: dict | None) -> str:
+    """Normalize partner approval. Legacy stores with login default to approved."""
+    if not store:
+        return "pending"
+    raw = (store.get("partnerStatus") or "").strip().lower()
+    if raw in PARTNER_STATUSES:
+        return raw
+    if store.get("partnerPasswordHash"):
+        return "approved"
+    return "pending"
+
+
 def partner_profile(store_id: str) -> dict | None:
     """Public partner fields for a store (None if store missing)."""
     store = _read_stores().get(store_id)
     if not store:
         return None
-    plan = store.get("plan") or "vto"
-    # buyEnabled defaults false (VTO-only). Explicit true, or vitrin demo opt-in.
+    try:
+        plan = normalize_partner_plan(store.get("plan") or "vto")
+    except ValueError:
+        plan = "vto"
+    # buyEnabled defaults false — Vitrin is not a marketplace checkout.
     buy = store.get("buyEnabled")
     if buy is None:
         buy = False
+    status = partner_status(store)
     return {
         "storeId": store_id,
         "name": store.get("name", store_id),
         "plan": plan,
         "slug": store.get("publicSlug") or store_id,
         "hasPartnerLogin": bool(store.get("partnerPasswordHash")),
+        "partnerStatus": status,
+        "vtoEnabled": plan_has_vto(plan),
+        "vitrinEnabled": plan_has_vitrin(plan),
         "buyEnabled": bool(buy),
         "whatsapp": (store.get("whatsapp") or "").strip(),
         "tagline": (store.get("tagline") or "").strip(),

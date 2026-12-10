@@ -106,7 +106,9 @@
   async function loadStores() {
     const data = await api("/v1/admin/stores");
     storesCache = data.stores || [];
-    const waiting = storesCache.filter((s) => !s.hasPartnerLogin).length;
+    const waiting = storesCache.filter(
+      (s) => s.hasPartnerLogin && (s.partnerStatus || "") === "pending"
+    ).length;
     const countEl = $("navStoresCount");
     if (waiting > 0) {
       countEl.hidden = false;
@@ -128,10 +130,22 @@
     root.innerHTML = storesCache
       .map((s, i) => {
         const ready = !!s.hasPartnerLogin;
-        const status = ready
-          ? `<span class="status-pill status-ok"><span class="dot"></span>Təsdiqləndi</span>`
-          : `<span class="status-pill status-wait"><span class="dot"></span>Partner gözləyir</span>`;
+        const pStatus = s.partnerStatus || (ready ? "approved" : "pending");
+        let status;
+        if (!ready) {
+          status = `<span class="status-pill status-wait"><span class="dot"></span>Partner yoxdur</span>`;
+        } else if (pStatus === "pending") {
+          status = `<span class="status-pill status-wait"><span class="dot"></span>Təsdiq gözləyir</span>`;
+        } else if (pStatus === "rejected") {
+          status = `<span class="status-pill status-bad"><span class="dot"></span>Rədd</span>`;
+        } else {
+          status = `<span class="status-pill status-ok"><span class="dot"></span>Təsdiqləndi</span>`;
+        }
         const created = s.created ? fmtDate(s.created) : "";
+        const approveBtn =
+          ready && pStatus !== "approved"
+            ? `<button class="btn small" type="button" data-approve-partner="${esc(s.id)}">Partnyoru təsdiqlə</button>`
+            : "";
         return `<article class="app-card" data-store-idx="${i}">
           <div class="app-card-top">
             <h3 class="app-card-title">${esc(s.name || s.id)}</h3>
@@ -142,18 +156,18 @@
             <span>Plan: <b>${esc(s.plan || "vto")}</b></span>
             <span>Slug: <b>${esc(s.slug || s.id)}</b></span>
             ${created ? `<span>${esc(created)}</span>` : ""}
-            ${ready ? "" : `<span class="status-wait">Yeni</span>`}
           </div>
           <dl class="app-card-grid">
             <div><dt>SKU / məhsul</dt><dd>${s.products ?? 0}</dd></div>
-            <div><dt>Geyim</dt><dd>${s.garments ?? 0}</dd></div>
-            <div><dt>Alış</dt><dd>${s.buyEnabled ? "Açıq" : "Bağlı"}</dd></div>
-            <div><dt>Vitrin</dt><dd><a href="/s/${encodeURIComponent(s.slug || s.id)}" target="_blank">/s/${esc(s.slug || s.id)}</a></dd></div>
+            <div><dt>VTO</dt><dd>${s.vtoEnabled ? "Açıq" : "Bağlı"}</dd></div>
+            <div><dt>Vitrin</dt><dd>${s.vitrinEnabled ? "Açıq" : "Bağlı"}</dd></div>
+            <div><dt>İctimai</dt><dd><a href="/s/${encodeURIComponent(s.slug || s.id)}" target="_blank">/s/${esc(s.slug || s.id)}</a></dd></div>
           </dl>
           <form class="form-grid partner-form" data-partner="${esc(s.id)}">
             <label class="field">Partner parolu<input type="password" name="password" minlength="6" placeholder="min. 6 simvol" required /></label>
             <label class="field">Plan
               <select name="plan">
+                <option value="both"${!s.plan || s.plan === "both" ? " selected" : ""}>both (VTO+Vitrin)</option>
                 <option value="vto"${s.plan === "vto" ? " selected" : ""}>vto</option>
                 <option value="vitrin"${s.plan === "vitrin" ? " selected" : ""}>vitrin</option>
               </select>
@@ -161,9 +175,10 @@
             <label class="field">İctimai slug<input type="text" name="publicSlug" value="${esc(s.slug || s.id)}" placeholder="${esc(s.id)}" /></label>
             <div class="full btn-row">
               <button class="btn small" type="submit">Partner təyin et</button>
+              ${approveBtn}
               <button class="btn btn-outline small" type="button" data-key="${esc(s.id)}">API açarı</button>
               <button class="btn btn-ghost small" type="button" data-link="${esc(s.id)}">Studio link</button>
-              <a class="btn btn-ghost small" href="/partners" target="_blank">Partners</a>
+              <a class="btn btn-ghost small" href="/partners" target="_blank">Satıcı paneli</a>
             </div>
           </form>
           <p class="error partner-err" hidden></p>
@@ -186,13 +201,36 @@
             method: "POST",
             body: JSON.stringify({
               password: String(fd.get("password") || ""),
-              plan: String(fd.get("plan") || "vto"),
+              plan: String(fd.get("plan") || "both"),
               publicSlug: String(fd.get("publicSlug") || "").trim(),
+              partnerStatus: "approved",
             }),
           });
           ok.textContent = "Partner məlumatları yadda saxlandı.";
           ok.hidden = false;
           form.querySelector('[name="password"]').value = "";
+          await loadStores();
+        } catch (ex) {
+          err.textContent = ex.message;
+          err.hidden = false;
+        }
+      });
+    });
+    root.querySelectorAll("[data-approve-partner]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const storeId = btn.dataset.approvePartner;
+        const card = btn.closest(".app-card");
+        const err = card.querySelector(".partner-err");
+        const ok = card.querySelector(".partner-ok");
+        err.hidden = true;
+        ok.hidden = true;
+        try {
+          await api(`/v1/admin/stores/${encodeURIComponent(storeId)}/partner-status`, {
+            method: "POST",
+            body: JSON.stringify({ status: "approved" }),
+          });
+          ok.textContent = "Partnyor təsdiqləndi — ictimai vitrin açıla bilər.";
+          ok.hidden = false;
           await loadStores();
         } catch (ex) {
           err.textContent = ex.message;

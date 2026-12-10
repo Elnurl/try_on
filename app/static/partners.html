@@ -11,20 +11,29 @@
       href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/static/partners.css?v=3" />
+    <link rel="stylesheet" href="/static/partners.css?v=4" />
     <script src="/static/vendor/qr/qrcode.js" defer></script>
-    <script src="/static/partners.js?v=3" defer></script>
+    <script src="/static/partners.js?v=4" defer></script>
   </head>
   <body>
-    <!-- Login -->
+    <!-- Login / Register -->
     <div class="login-screen" id="loginScreen">
       <div class="login-card">
         <div class="login-brand">
           <div class="logo-word">VİTRİN</div>
           <span class="pill-badge">SATICI PANELİ</span>
         </div>
-        <h1>Partnyor girişi</h1>
-        <p class="lead">Mağaza ID və parolla daxil olun.</p>
+        <div class="auth-tabs" role="tablist">
+          <button type="button" class="auth-tab is-active" data-auth-mode="login" id="tabLogin">
+            Giriş
+          </button>
+          <button type="button" class="auth-tab" data-auth-mode="register" id="tabRegister">
+            Qoşul
+          </button>
+        </div>
+        <h1 id="authTitle">Partnyor girişi</h1>
+        <p class="lead" id="authLead">Mağaza ID və parolla daxil olun.</p>
+
         <form id="loginForm" autocomplete="on">
           <label class="field">
             Mağaza ID
@@ -49,8 +58,57 @@
           </label>
           <button class="btn btn-accent" type="submit" id="loginBtn">Daxil ol</button>
         </form>
+
+        <form id="registerForm" autocomplete="on" hidden>
+          <label class="field">
+            Mağaza adı
+            <input type="text" id="regName" name="name" required placeholder="Brend / mağaza adı" />
+          </label>
+          <label class="field">
+            Mağaza ID
+            <input
+              type="text"
+              id="regStoreId"
+              name="storeId"
+              required
+              autocomplete="username"
+              placeholder="məs. brendim"
+              pattern="[a-z0-9][a-z0-9-]{1,47}"
+            />
+          </label>
+          <label class="field">
+            Parol (min. 6)
+            <input
+              type="password"
+              id="regPassword"
+              name="password"
+              required
+              minlength="6"
+              autocomplete="new-password"
+            />
+          </label>
+          <fieldset class="plan-fieldset">
+            <legend>Başlanğıc xidmət</legend>
+            <label class="radio-row"
+              ><input type="radio" name="regPlan" value="both" checked /> Hər ikisi</label
+            >
+            <label class="radio-row"
+              ><input type="radio" name="regPlan" value="vto" /> Yalnız VTO</label
+            >
+            <label class="radio-row"
+              ><input type="radio" name="regPlan" value="vitrin" /> Yalnız Virtual Vitrin</label
+            >
+          </fieldset>
+          <button class="btn btn-accent" type="submit" id="registerBtn">Qoşul və panelə keç</button>
+        </form>
+
         <p class="error" id="loginError" role="alert"></p>
-        <p class="login-hint muted">Demo: <code>demo-watch</code> / <code>demo1234</code></p>
+        <p class="login-hint muted" id="loginHint">
+          Demo: <code>demo-watch</code> / <code>demo1234</code>
+        </p>
+        <p class="login-hint muted">
+          <a href="/">← Ana səhifə</a>
+        </p>
       </div>
     </div>
 
@@ -81,18 +139,36 @@
                   <rect x="14" y="14" width="7" height="7" rx="1.5" />
                 </svg>
               </span>
-              <span>İcmal</span>
+              <span>Dashboard</span>
             </button>
-            <button type="button" class="nav-item" data-nav="products">
+            <button type="button" class="nav-item" data-nav="vto" id="navVto">
               <span class="nav-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                  <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-                  <path d="M3.3 7 12 12l8.7-5" />
-                  <path d="M12 22V12" />
+                  <circle cx="12" cy="12" r="3" />
+                  <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
                 </svg>
               </span>
-              <span>Məhsullar</span>
+              <span>VTO</span>
+            </button>
+            <button type="button" class="nav-item" data-nav="vitrin" id="navVitrin">
+              <span class="nav-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M3 9 12 3l9 6" />
+                  <path d="M5 10v10h14V10" />
+                  <path d="M10 20v-6h4v6" />
+                </svg>
+              </span>
+              <span>Virtual Vitrin</span>
               <span class="nav-count" id="navProductCount">0</span>
+            </button>
+            <button type="button" class="nav-item" data-nav="integration">
+              <span class="nav-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M10 13a5 5 0 0 0 7.07 0l1.41-1.41a5 5 0 0 0-7.07-7.07L10 6" />
+                  <path d="M14 11a5 5 0 0 0-7.07 0L5.5 12.4a5 5 0 0 0 7.07 7.07L14 18" />
+                </svg>
+              </span>
+              <span>İnteqrasiya</span>
             </button>
             <button type="button" class="nav-item" data-nav="settings">
               <span class="nav-icon" aria-hidden="true">
@@ -103,18 +179,7 @@
                   />
                 </svg>
               </span>
-              <span>Mağaza məlumatları</span>
-            </button>
-            <button type="button" class="nav-item" data-nav="orders">
-              <span class="nav-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-                  <path d="M3 7h13v10H3z" />
-                  <path d="M16 10h4l1 3v4h-5" />
-                  <circle cx="7.5" cy="19" r="1.5" />
-                  <circle cx="17.5" cy="19" r="1.5" />
-                </svg>
-              </span>
-              <span>Sifarişlər</span>
+              <span>Hesab</span>
             </button>
           </nav>
         </div>
@@ -137,9 +202,37 @@
         <!-- Overview -->
         <section class="view is-active" id="view-overview" data-view="overview">
           <header class="page-head">
-            <h1>Mağaza İcmalı</h1>
-            <p class="page-sub">Stok, status və vitrin linkinə qısa baxış.</p>
+            <h1>Dashboard</h1>
+            <p class="page-sub">Xidmətlər, stok statusu və vitrin linkinə qısa baxış.</p>
           </header>
+          <div class="status-banner" id="partnerStatusBanner" hidden></div>
+          <section class="panel" id="servicesPanel">
+            <h2 class="panel-title">Aktiv xidmətlər</h2>
+            <p class="panel-note">VTO və Virtual Vitrini ayrıca idarə edin. Dəyişiklik Hesabda da saxlanır.</p>
+            <div class="service-toggles">
+              <label class="toggle-card">
+                <span>
+                  <strong>VTO</strong>
+                  <small>Studio, embed və sınaq</small>
+                </span>
+                <label class="switch">
+                  <input type="checkbox" id="dashVtoToggle" />
+                  <span class="switch-ui"></span>
+                </label>
+              </label>
+              <label class="toggle-card">
+                <span>
+                  <strong>Virtual Vitrin</strong>
+                  <small>İctimai /s/… səhifəsi</small>
+                </span>
+                <label class="switch">
+                  <input type="checkbox" id="dashVitrinToggle" />
+                  <span class="switch-ui"></span>
+                </label>
+              </label>
+            </div>
+            <p class="error" id="servicesError" role="alert"></p>
+          </section>
 
           <div class="kpi-grid" id="kpiGrid">
             <article class="kpi-card">
@@ -196,20 +289,63 @@
           <section class="panel">
             <div class="panel-head">
               <h2 class="panel-title">Son əlavə edilənlər</h2>
-              <button type="button" class="btn btn-ghost small" data-nav="products">Hamısına bax</button>
+              <button type="button" class="btn btn-ghost small" data-nav="vitrin">Hamısına bax</button>
             </div>
             <div class="recent-list" id="recentList"></div>
             <div class="empty-inline" id="recentEmpty" hidden>Hələ məhsul yoxdur.</div>
           </section>
         </section>
 
-        <!-- Products -->
-        <section class="view" id="view-products" data-view="products" hidden>
+        <!-- VTO -->
+        <section class="view" id="view-vto" data-view="vto" hidden>
+          <header class="page-head">
+            <h1>VTO</h1>
+            <p class="page-sub">
+              Virtual try-on üçün Studio-da məhsul hazırlayın və ya mövcud embed axınını istifadə edin.
+            </p>
+          </header>
+          <section class="panel">
+            <h2 class="panel-title">Seller Studio</h2>
+            <p class="panel-note">
+              Eynək üçün 3 şəkil + ölçülər yükləyin, önizləmə və kamera sınağı aparın. API açarı
+              qeydiyyatda bir dəfə göstərilir — itirsəniz admindən yeni açar alın.
+            </p>
+            <div class="btn-row">
+              <a class="btn btn-accent" href="/studio" target="_blank" rel="noopener">Studio aç</a>
+              <button type="button" class="btn btn-outline" data-nav="integration">
+                Embed snippet
+              </button>
+            </div>
+          </section>
+          <section class="panel">
+            <h2 class="panel-title">Tez sınaq</h2>
+            <p class="panel-note">Demo mağaza ilə embed axınını yoxlayın.</p>
+            <div class="btn-row">
+              <a
+                class="btn btn-outline"
+                href="/embed?store=demo&sku=ql2009-c1"
+                target="_blank"
+                rel="noopener"
+                >Eynək demo</a
+              >
+              <a
+                class="btn btn-outline"
+                href="/embed/watch?store=demo-watch&sku=dw-classic-40"
+                target="_blank"
+                rel="noopener"
+                >Saat demo</a
+              >
+            </div>
+          </section>
+        </section>
+
+        <!-- Virtual Vitrine / products -->
+        <section class="view" id="view-vitrin" data-view="vitrin" hidden>
           <header class="page-head page-head-row">
             <div>
-              <h1>Məhsullar</h1>
+              <h1>Virtual Vitrin</h1>
               <p class="page-sub">
-                İnventarınızı idarə edin, yeni məhsullar əlavə edin və statusları izləyin.
+                İctimai vitrinə çıxacaq məhsulları idarə edin. Alış sizin kanalınızda qalır.
               </p>
             </div>
             <div class="page-actions">
@@ -257,12 +393,64 @@
           </div>
         </section>
 
-        <!-- Store settings -->
+        <!-- Integration -->
+        <section class="view" id="view-integration" data-view="integration" hidden>
+          <header class="page-head">
+            <h1>İnteqrasiya</h1>
+            <p class="page-sub">Saytınıza VTO düyməsi və ya iframe əlavə edin. Marketplace checkout yoxdur.</p>
+          </header>
+          <section class="panel">
+            <h2 class="panel-title">SDK snippet</h2>
+            <p class="panel-note">Aşağıdakı kodu öz səhifənizə yapışdırın — <code>STORE_ID</code> və <code>SKU</code> dəyərlərini dəyişin.</p>
+            <pre class="code-block" id="embedSnippet"></pre>
+            <button type="button" class="btn btn-outline" id="copyEmbedBtn">Kopyala</button>
+          </section>
+          <section class="panel">
+            <h2 class="panel-title">API açarı</h2>
+            <p class="panel-note" id="apiKeyNote">
+              Açarı yalnız qeydiyyat anında bir dəfə göstəririk. Saxlamısınızsa Studio və /v1
+              sorğularında <code>X-Api-Key</code> kimi göndərin.
+            </p>
+            <div class="link-row" id="apiKeyRow" hidden>
+              <input type="text" id="apiKeyInput" readonly value="" />
+              <button type="button" class="btn btn-outline" id="copyApiKeyBtn">Kopyala</button>
+            </div>
+          </section>
+        </section>
+
+        <!-- Account / store settings -->
         <section class="view" id="view-settings" data-view="settings" hidden>
           <header class="page-head">
-            <h1>Mağaza məlumatları</h1>
-            <p class="page-sub">Loqo, əlaqə və vitrin dizaynını yeniləyin.</p>
+            <h1>Hesab</h1>
+            <p class="page-sub">Xidmət seçimi, loqo, əlaqə və vitrin dizaynı.</p>
           </header>
+
+          <section class="panel">
+            <h2 class="section-kicker">Xidmətlər</h2>
+            <p class="panel-note">VTO yalnız, Virtual Vitrin yalnız, və ya hər ikisi.</p>
+            <div class="service-toggles">
+              <label class="toggle-card">
+                <span>
+                  <strong>VTO</strong>
+                  <small>Studio / embed</small>
+                </span>
+                <label class="switch">
+                  <input type="checkbox" id="acctVtoToggle" />
+                  <span class="switch-ui"></span>
+                </label>
+              </label>
+              <label class="toggle-card">
+                <span>
+                  <strong>Virtual Vitrin</strong>
+                  <small>İctimai səhifə</small>
+                </span>
+                <label class="switch">
+                  <input type="checkbox" id="acctVitrinToggle" />
+                  <span class="switch-ui"></span>
+                </label>
+              </label>
+            </div>
+          </section>
 
           <section class="panel">
             <h2 class="section-kicker">Mağaza loqosu</h2>
@@ -292,10 +480,10 @@
           </section>
 
           <section class="panel">
-            <h2 class="section-kicker">Əlaqə və hesab</h2>
+            <h2 class="section-kicker">Əlaqə</h2>
             <p class="panel-note">
-              Sifariş və müştəri mesajları üçün WhatsApp saxlanılır. «Al» düyməsi sınama ekranında CTA
-              göstərir.
+              WhatsApp və məhsul linki ilə müştərini öz kanalınıza yönləndirin. Vitrin ödəniş
+              qəbul etmir.
             </p>
             <div class="form-grid">
               <label class="field">
@@ -303,7 +491,7 @@
                 <input type="text" id="whatsappInput" placeholder="994501234567" inputmode="tel" />
               </label>
               <label class="field toggle-field">
-                <span>«Al» düyməsi aktiv</span>
+                <span>WhatsApp / «Əlaqə» CTA</span>
                 <label class="switch">
                   <input type="checkbox" id="buyEnabledToggle" />
                   <span class="switch-ui"></span>
@@ -407,44 +595,6 @@
           </div>
         </section>
 
-        <!-- Orders stub -->
-        <section class="view" id="view-orders" data-view="orders" hidden>
-          <header class="page-head page-head-row">
-            <div>
-              <div class="eyebrow"><span class="dot-accent"></span> MAĞAZA ƏMƏLİYYATLARI</div>
-              <h1>Sifarişlər</h1>
-            </div>
-            <p class="page-sub orders-note">
-              Sifariş təsdiqi və kuryer inteqrasiyası tezliklə. Hazırda boş shell.
-            </p>
-          </header>
-
-          <div class="kpi-grid kpi-3">
-            <article class="kpi-card">
-              <div class="kpi-label">Açıq sifarişlər</div>
-              <div class="kpi-value">0</div>
-            </article>
-            <article class="kpi-card">
-              <div class="kpi-label">Ümumi sifariş</div>
-              <div class="kpi-value">0</div>
-            </article>
-            <article class="kpi-card">
-              <div class="kpi-label">Qazanc</div>
-              <div class="kpi-value">0.00 AZN</div>
-            </article>
-          </div>
-
-          <div class="tab-pills">
-            <button type="button" class="tab-pill is-active">Aktiv</button>
-            <button type="button" class="tab-pill" disabled>Tamamlanmış — 0</button>
-          </div>
-
-          <div class="empty-state panel">
-            <div class="empty-icon" aria-hidden="true">▢</div>
-            <p class="empty-title">Aktiv sifariş yoxdur.</p>
-            <p class="muted">Yeni sifarişlər burada açıq şəkildə görünəcək.</p>
-          </div>
-        </section>
       </div>
     </div>
 
