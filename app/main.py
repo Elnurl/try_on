@@ -78,7 +78,7 @@ ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
 DEMO = ROOT / "demo"
 MAX_UPLOAD = 15 * 1024 * 1024
-MAX_GLB = 50 * 1024 * 1024
+MAX_GLB = 60 * 1024 * 1024
 ASSET_FILE_RE = re.compile(
     r"^(front|thumb)\.png$|^model\.glb$|^photo-[A-Za-z0-9_-]+\.jpe?g$|^temple-(cut-)?(left|right)\.png$"
 )

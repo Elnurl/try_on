@@ -125,7 +125,7 @@ function setDrop(slot, file) {
       label.innerHTML = `<b>${escapeHtml(file.name)}</b>${(file.size / (1024 * 1024)).toFixed(2)} MB · 3D GLB hazırdır`;
     } else {
       el.classList.remove("filled");
-      label.innerHTML = "<b>3D Model (.glb) *</b>Blender, Meshy, Tripo və ya 3D skanerdən eksport olunmuş .glb (maks. 50 MB). Böyük faylı yalnız limitə qədər yumşaq kiçildin.";
+      label.innerHTML = "<b>3D Model (.glb) *</b>Blender, Meshy, Tripo və ya 3D skanerdən eksport olunmuş .glb (maks. 60 MB). Böyük faylı yalnız limitə qədər yumşaq kiçildin.";
     }
     return;
   }

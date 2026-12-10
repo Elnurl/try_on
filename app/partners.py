@@ -63,7 +63,7 @@ STATIC = ROOT / "static"
 
 MAX_PHOTO = 12 * 1024 * 1024
 MAX_PHOTOS = 8
-MAX_GLB = 50 * 1024 * 1024
+MAX_GLB = 60 * 1024 * 1024
 
 router = APIRouter(tags=["partners"])
 
