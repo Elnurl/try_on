@@ -15,7 +15,7 @@
       href="https://fonts.googleapis.com/css2?family=Gloock&family=Hanken+Grotesk:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/static/vitrin-landing.css?v=4" />
+    <link rel="stylesheet" href="/static/vitrin-landing.css?v=5" />
   </head>
   <body>
     <div class="page">
@@ -26,16 +26,80 @@
             <a href="#nece">Necə işləyir</a>
             <a href="#tarif">Tarif</a>
             <a href="#sual">Suallar</a>
+            <div class="nav-dropdown" data-dropdown>
+              <button type="button" class="nav-trigger" aria-expanded="false" aria-haspopup="true">
+                Partners
+                <span class="nav-chevron" aria-hidden="true"></span>
+              </button>
+              <div class="nav-menu" role="menu">
+                <a class="nav-menu-item" role="menuitem" href="/partners">
+                  <span class="nav-menu-icon" aria-hidden="true">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                      <path d="M3 21h18M5 21V8l7-4 7 4v13M9 21v-6h6v6" />
+                    </svg>
+                  </span>
+                  <span>
+                    <strong>Satıcı paneli</strong>
+                    <small>Mağaza kabinetinə daxil ol — məhsul, VTO, vitrin</small>
+                  </span>
+                </a>
+                <a class="nav-menu-item" role="menuitem" href="/admin">
+                  <span class="nav-menu-icon" aria-hidden="true">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                      <path d="M12 3l8 4v5c0 5-3.5 8.5-8 9-4.5-.5-8-4-8-9V7l8-4z" />
+                      <path d="M9 12l2 2 4-4" />
+                    </svg>
+                  </span>
+                  <span>
+                    <strong>Marketplace Admin</strong>
+                    <small>Satıcı və məhsul yoxlaması — idarəetmə</small>
+                  </span>
+                </a>
+              </div>
+            </div>
           </nav>
-          <a
-            class="btn btn-ghost"
-            href="https://wa.me/994773219816?text=Salam%2C%20V%C4%B0TR%C4%B0N%2014%20g%C3%BCnl%C3%BCk%20s%C4%B1naq%20haqq%C4%B1nda%20m%C9%99lumat%20almaq%20ist%C9%99yir%C9%99m."
-            target="_blank"
-            rel="noopener noreferrer"
-            >Əlaqə</a
-          >
+          <div class="header-actions">
+            <a class="btn btn-ghost btn-pill" href="/partners">Partners giriş</a>
+            <button type="button" class="nav-mobile-btn" aria-controls="mobile-nav" aria-expanded="false">
+              Menyu
+            </button>
+          </div>
+        </div>
+        <div id="mobile-nav" class="nav-mobile wrap" hidden>
+          <a href="#nece">Necə işləyir</a>
+          <a href="#tarif">Tarif</a>
+          <a href="#sual">Suallar</a>
+          <a href="/partners">Satıcı paneli</a>
+          <a href="/admin">Marketplace Admin</a>
         </div>
       </header>
+      <script>
+        (function () {
+          const root = document.querySelector("[data-dropdown]");
+          const trigger = root && root.querySelector(".nav-trigger");
+          const mobileBtn = document.querySelector(".nav-mobile-btn");
+          const mobileNav = document.getElementById("mobile-nav");
+          if (trigger && root) {
+            trigger.addEventListener("click", (e) => {
+              e.stopPropagation();
+              const open = root.classList.toggle("is-open");
+              trigger.setAttribute("aria-expanded", open ? "true" : "false");
+            });
+            document.addEventListener("click", () => {
+              root.classList.remove("is-open");
+              trigger.setAttribute("aria-expanded", "false");
+            });
+          }
+          if (mobileBtn && mobileNav) {
+            mobileBtn.addEventListener("click", () => {
+              const open = mobileNav.hasAttribute("hidden");
+              if (open) mobileNav.removeAttribute("hidden");
+              else mobileNav.setAttribute("hidden", "");
+              mobileBtn.setAttribute("aria-expanded", open ? "true" : "false");
+            });
+          }
+        })();
+      </script>
 
       <main id="top">
         <section class="hero wrap">
