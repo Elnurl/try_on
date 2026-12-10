@@ -608,6 +608,8 @@ a.seller-store-info--button { text-decoration: none; color: inherit; }
 .admin-review-card textarea { width: 100%; min-height: 72px; resize: vertical; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; color: var(--ink); font: inherit; font-size: 12px; }
 .admin-review-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .admin-review-actions .btn { min-height: 34px; padding: 8px 12px; font-size: 11px; }
+.app-approve-fields { margin-top: 2px; }
+.admin-review-card .field-help { display: block; margin-top: -4px; }
 .admin-product-media { display: flex; flex-wrap: wrap; gap: 10px; }
 .admin-product-thumb {
   display: grid;

@@ -785,12 +785,132 @@ def save_partner_application(payload: dict) -> dict:
         "createdAt": now,
         "updatedAt": now,
         "reviewNotes": "",
+        "storeId": "",
     }
     with _lock:
         rows = _read_applications()
         rows.append(row)
         _write_applications(rows)
     return row
+
+
+def _slugify_store_id(name: str) -> str:
+    raw = re.sub(r"[^a-z0-9]+", "-", (name or "").lower())
+    raw = re.sub(r"-+", "-", raw).strip("-")[:40]
+    if valid_store_id(raw):
+        return raw
+    return f"store-{secrets.token_hex(3)}"
+
+
+def _unique_store_id(preferred: str) -> str:
+    stores = _read_stores()
+    base = preferred if valid_store_id(preferred) else _slugify_store_id(preferred)
+    if base not in stores:
+        return base
+    for n in range(2, 1000):
+        candidate = f"{base}-{n}"[:48]
+        if valid_store_id(candidate) and candidate not in stores:
+            return candidate
+    return f"store-{secrets.token_hex(4)}"
+
+
+def get_partner_application(app_id: str) -> dict | None:
+    want = (app_id or "").strip()
+    if not want:
+        return None
+    for row in _read_applications():
+        if str(row.get("id") or "") == want:
+            return dict(row)
+    return None
+
+
+def review_partner_application(
+    app_id: str,
+    status: str,
+    review_notes: str = "",
+    *,
+    password: str = "",
+    plan: str = "vto",
+    public_slug: str = "",
+) -> dict:
+    """Update application status. On approve: create store + partner login."""
+    status = (status or "").strip().lower()
+    if status not in ("approved", "needs_changes", "rejected"):
+        raise ValueError("Status yalnız approved, needs_changes və ya rejected ola bilər.")
+    notes = (review_notes or "").strip()[:2000]
+    now = int(time.time())
+
+    with _lock:
+        rows = _read_applications()
+        idx = next((i for i, r in enumerate(rows) if str(r.get("id") or "") == app_id), None)
+        if idx is None:
+            raise KeyError(app_id)
+        row = dict(rows[idx])
+
+    if status != "approved":
+        with _lock:
+            rows = _read_applications()
+            idx = next((i for i, r in enumerate(rows) if str(r.get("id") or "") == app_id), None)
+            if idx is None:
+                raise KeyError(app_id)
+            row = dict(rows[idx])
+            row["status"] = status
+            row["reviewNotes"] = notes
+            row["updatedAt"] = now
+            rows[idx] = row
+            _write_applications(rows)
+        return {"application": row}
+
+    if row.get("status") == "approved" and row.get("storeId"):
+        raise ValueError("Bu müraciət artıq təsdiqlənib.")
+    if not password or len(password) < 6:
+        raise ValueError("Təsdiq üçün partner parolu ən azı 6 simvol olmalıdır.")
+
+    store_name = str(row.get("storeName") or "").strip() or "Mağaza"
+    store_id = _unique_store_id(_slugify_store_id(store_name))
+    slug = (public_slug or store_id).strip().lower()
+    api_key = create_store(store_id, store_name)
+    try:
+        set_partner_credentials(store_id, password, plan=plan or "vto", public_slug=slug)
+        email = str(row.get("email") or "").strip()
+        if email:
+            set_partner_email(store_id, email)
+        set_store_commerce(
+            store_id,
+            name=store_name,
+            whatsapp=str(row.get("phone") or ""),
+            instagram=str(row.get("instagram") or ""),
+            website=str(row.get("website") or ""),
+            tagline=str(row.get("business") or "")[:240],
+        )
+    except Exception:
+        # Best-effort cleanup if credential setup fails after create_store.
+        with _lock:
+            stores = _read_stores()
+            stores.pop(store_id, None)
+            _write_stores(stores)
+        raise
+
+    with _lock:
+        rows = _read_applications()
+        idx = next((i for i, r in enumerate(rows) if str(r.get("id") or "") == app_id), None)
+        if idx is None:
+            raise KeyError(app_id)
+        row = dict(rows[idx])
+        row["status"] = "approved"
+        row["reviewNotes"] = notes
+        row["updatedAt"] = now
+        row["storeId"] = store_id
+        rows[idx] = row
+        _write_applications(rows)
+
+    return {
+        "application": row,
+        "storeId": store_id,
+        "apiKey": api_key,
+        "slug": slug,
+        "email": str(row.get("email") or ""),
+    }
 
 
 def clear_partner_login(store_id: str) -> bool:

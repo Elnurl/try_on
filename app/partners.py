@@ -43,6 +43,7 @@ from app.storage import (
     product_status,
     read_partner_token,
     reject_partner_product,
+    review_partner_application,
     save_partner_application,
     save_partner_submission,
     set_partner_credentials,
@@ -353,6 +354,35 @@ def partner_create_application(body: PartnerApplicationRequest):
 @router.get("/v1/admin/partner-applications", dependencies=[Depends(require_admin)])
 def admin_partner_applications(status: str = ""):
     return {"applications": list_partner_applications(status or None)}
+
+
+class PartnerApplicationReview(BaseModel):
+    status: str
+    reviewNotes: str = ""
+    password: str = ""
+    plan: str = "vto"
+    publicSlug: str = ""
+
+
+@router.post(
+    "/v1/admin/partner-applications/{app_id}/review",
+    dependencies=[Depends(require_admin)],
+)
+def admin_review_partner_application(app_id: str, body: PartnerApplicationReview):
+    try:
+        result = review_partner_application(
+            app_id,
+            body.status,
+            body.reviewNotes,
+            password=body.password,
+            plan=body.plan or "vto",
+            public_slug=body.publicSlug,
+        )
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Müraciət tapılmadı.") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return {"ok": True, **result}
 
 
 @router.get("/v1/partners/me")

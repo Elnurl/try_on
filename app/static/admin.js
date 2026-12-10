@@ -159,8 +159,10 @@
     ]);
     storesCache = data.stores || [];
     applicationsCache = apps.applications || [];
-    const pendingApps = applicationsCache.filter((a) => a.status === "pending").length;
-    const waiting = storesCache.filter((s) => !s.hasPartnerLogin).length + pendingApps;
+    const openApps = applicationsCache.filter(
+      (a) => a.status === "pending" || a.status === "needs_changes",
+    ).length;
+    const waiting = storesCache.filter((s) => !s.hasPartnerLogin).length + openApps;
     const countEl = $("navStoresCount");
     if (waiting > 0) {
       countEl.hidden = false;
@@ -168,36 +170,57 @@
     } else {
       countEl.hidden = true;
     }
+    const visibleApps = applicationsCache.filter((a) => a.status !== "rejected");
     const appsCount = $("appsSectionCount");
-    if (appsCount) appsCount.textContent = `(${applicationsCache.length})`;
+    if (appsCount) appsCount.textContent = `(${visibleApps.length})`;
     $("storesSectionCount").textContent = `(${storesCache.length})`;
     renderApplications();
     renderStores();
     renderToolsStores();
   }
 
+  const APP_STATUS_LABEL = {
+    pending: "Gözləmədə",
+    needs_changes: "Dəyişiklik tələb olunur",
+    approved: "Təsdiqləndi",
+    rejected: "Rədd edildi",
+  };
+
   function renderApplications() {
     const root = $("applicationsList");
     if (!root) return;
-    if (!applicationsCache.length) {
+    const rows = applicationsCache
+      .filter((a) => a.status !== "rejected")
+      .slice()
+      .sort((a, b) => {
+        const open = (s) => (s === "pending" || s === "needs_changes" ? 0 : 1);
+        const byStatus = open(a.status) - open(b.status);
+        if (byStatus !== 0) return byStatus;
+        return Number(b.createdAt || 0) - Number(a.createdAt || 0);
+      });
+    if (!rows.length) {
       root.innerHTML = `<div class="empty-state">Hələ müraciət yoxdur.</div>`;
       return;
     }
-    root.innerHTML = applicationsCache
+    root.innerHTML = rows
       .map((a) => {
         const open = a.status === "pending" || a.status === "needs_changes";
-        const status = open
-          ? `<span class="status-badge pending">Gözləmədə</span>`
-          : a.status === "approved"
-            ? `<span class="status-badge active">Təsdiqləndi</span>`
-            : `<span class="status-badge draft">${esc(a.status || "—")}</span>`;
-        return `<article class="admin-review-card">
+        const statusClass =
+          open ? "pending" : a.status === "approved" ? "active" : "draft";
+        const statusLabel = APP_STATUS_LABEL[a.status] || a.status || "—";
+        const slugGuess = String(a.storeName || "")
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/-+/g, "-")
+          .replace(/^-|-$/g, "")
+          .slice(0, 40);
+        return `<article class="admin-review-card" data-app-id="${esc(a.id)}">
           <div class="admin-review-heading">
             <div>
               <h3>${esc(a.storeName)}</h3>
               <span>${esc(a.ownerName)} · ${esc(a.email)} · ${esc(a.phone)}</span>
             </div>
-            ${status}
+            <span class="status-badge ${statusClass}">${esc(statusLabel)}</span>
           </div>
           <p>${esc(fmtDate(a.createdAt))} · ${esc(a.business)}</p>
           <div class="admin-review-details">
@@ -206,10 +229,113 @@
             ${a.tax ? `<span><strong>VÖEN:</strong> ${esc(a.tax)}</span>` : ""}
             ${a.instagram ? `<span><strong>Instagram:</strong> ${esc(a.instagram)}</span>` : ""}
             ${a.website ? `<span><strong>Veb:</strong> ${esc(a.website)}</span>` : ""}
+            ${a.storeId ? `<span><strong>Mağaza ID:</strong> <code>${esc(a.storeId)}</code></span>` : ""}
+            ${a.reviewNotes ? `<span><strong>Qeyd:</strong> ${esc(a.reviewNotes)}</span>` : ""}
           </div>
+          ${
+            open
+              ? `<textarea class="app-notes" aria-label="${esc(a.storeName)} üçün baxış qeydi" placeholder="Satıcıya göstəriləcək qeyd">${esc(a.reviewNotes || "")}</textarea>
+            <div class="form-grid app-approve-fields">
+              <label class="field">Partner parolu<input type="password" class="app-password" minlength="6" placeholder="min. 6 simvol (təsdiq üçün)" /></label>
+              <label class="field">Plan
+                <select class="app-plan">
+                  <option value="vto">vto</option>
+                  <option value="vitrin">vitrin</option>
+                </select>
+              </label>
+              <label class="field">İctimai slug<input type="text" class="app-slug" value="${esc(slugGuess)}" placeholder="${esc(slugGuess || "magaza")}" /></label>
+            </div>
+            <div class="admin-review-actions">
+              <button type="button" class="btn btn-blue" data-app-status="approved">Təsdiqləndi</button>
+              <button type="button" class="btn btn-secondary" data-app-status="needs_changes">Dəyişiklik tələb olunur</button>
+              <button type="button" class="btn btn-secondary" data-app-status="rejected">Sil</button>
+            </div>
+            <small class="field-help">Təsdiq mağazanı yaradır və e-poçt + parol ilə /partners/login girişini açır.</small>
+            <p class="error app-err" hidden></p>`
+              : a.status === "approved"
+                ? `<div class="admin-review-actions">
+              <button type="button" class="btn btn-secondary" data-app-status="rejected">Mağazanı siyahıdan sil</button>
+            </div>`
+                : ""
+          }
         </article>`;
       })
       .join("");
+
+    root.querySelectorAll("[data-app-status]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const card = btn.closest("[data-app-id]");
+        if (!card) return;
+        void reviewApplication(card.dataset.appId, btn.dataset.appStatus, card, btn);
+      });
+    });
+  }
+
+  async function reviewApplication(appId, status, card, btn) {
+    const err = card.querySelector(".app-err");
+    if (err) {
+      err.hidden = true;
+      err.textContent = "";
+    }
+    const storeName =
+      card.querySelector("h3")?.textContent?.trim() || "Müraciət";
+    if (status === "rejected" && !confirm(`${storeName} müraciəti silinsin?`)) return;
+
+    const notes = card.querySelector(".app-notes")?.value?.trim() || "";
+    const password = card.querySelector(".app-password")?.value || "";
+    const plan = card.querySelector(".app-plan")?.value || "vto";
+    const publicSlug = card.querySelector(".app-slug")?.value?.trim() || "";
+
+    if (status === "approved" && password.length < 6) {
+      if (err) {
+        err.textContent = "Təsdiq üçün partner parolu ən azı 6 simvol olmalıdır.";
+        err.hidden = false;
+      }
+      card.querySelector(".app-password")?.focus();
+      return;
+    }
+
+    const buttons = card.querySelectorAll("[data-app-status]");
+    buttons.forEach((b) => {
+      b.disabled = true;
+    });
+    try {
+      const r = await api(`/v1/admin/partner-applications/${encodeURIComponent(appId)}/review`, {
+        method: "POST",
+        body: JSON.stringify({
+          status,
+          reviewNotes: notes,
+          password: status === "approved" ? password : "",
+          plan,
+          publicSlug,
+        }),
+      });
+      if (status === "approved" && r.storeId) {
+        const secretEl = $("secretBox");
+        if (secretEl) {
+          showSecret(secretEl, [
+            `Təsdiqləndi: ${storeName}`,
+            `Mağaza ID: ${r.storeId}`,
+            `E-poçt / giriş: ${r.email || "—"}`,
+            `Parol: ${password}`,
+            `API açarı: ${r.apiKey || "—"}`,
+            `Vitrin: ${location.origin}/s/${r.slug || r.storeId}`,
+            `Partners: ${location.origin}/partners/login`,
+          ]);
+        }
+      }
+      await loadStores();
+    } catch (ex) {
+      if (err) {
+        err.textContent = ex.message || "Xəta";
+        err.hidden = false;
+      } else {
+        alert(ex.message || "Xəta");
+      }
+      buttons.forEach((b) => {
+        b.disabled = false;
+      });
+    }
   }
 
   function renderStores() {
