@@ -19,7 +19,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
-PIPELINE_VERSION = 29
+PIPELINE_VERSION = 30
 log = logging.getLogger("vto.pipeline")
 MAX_SIDE = 1600
 DEFAULT_WIDTH_MM = 138.0
@@ -1088,9 +1088,8 @@ def resolve_width(lenses: list[dict], sizes: Sizes) -> tuple[float, str]:
 
 def build_asset(front: Image.Image, sides: dict[str, Image.Image], sizes: Sizes) -> Asset:
     px, bg_method = remove_background(front)
-    px = _crop_near_frame_temples(
-        _crop_temple_stubs(_crop_temple_tips(_crop_alpha(_drop_specks(px))))
-    )
+    # Near-frame temple strip (v29) made thick acetate fronts worse — keep classic tip/stub crop only.
+    px = _crop_temple_stubs(_crop_temple_tips(_crop_alpha(_drop_specks(px))))
     h, w = px.shape[:2]
     if w < 120 or w / max(h, 1) < 1.2:
         raise PipelineError("Ön şəkil düz öndən olmalıdır: eynək tam görünsün, yan bucaqdan yox.")
@@ -1158,6 +1157,22 @@ def build_asset(front: Image.Image, sides: dict[str, Image.Image], sizes: Sizes)
     for name, info in side_info.items():
         keys = ("color", "finish", "rimMm", "tipMm", "thickMm", "lengthMm", "source", "texture", "cut")
         temple_sides[name] = {k: info[k] for k in keys if k in info}
+    # One bad side photo (frame mixed into the arm) must not make L/R arms different thicknesses.
+    if len(temple_sides) >= 2:
+        for key in ("thickMm", "rimMm", "tipMm"):
+            vals = [s[key] for s in temple_sides.values() if isinstance(s.get(key), (int, float))]
+            if len(vals) < 2:
+                continue
+            lo, hi = min(vals), max(vals)
+            if hi <= 0 or lo / hi >= 0.72:
+                continue
+            shared = float(np.median(vals))
+            # Prefer the frame-derived thickness when a side is wildly off.
+            if key == "thickMm" and abs(hi - thick_mm) > abs(lo - thick_mm) + 0.4:
+                shared = float(np.clip(lo if abs(lo - thick_mm) <= abs(shared - thick_mm) else shared, 0.9, 4.2))
+            for s in temple_sides.values():
+                if key in s:
+                    s[key] = round(shared, 2)
     if len(temple_sides) == 1:
         warnings.append("temple_one_side")
     if not temple_sides:

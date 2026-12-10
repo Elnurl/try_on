@@ -6,50 +6,91 @@
     <title>Vitrin</title>
     <meta
       name="description"
-      content="Vitrin — Virtual Try-On və Virtual Vitrin. Məhsulu özündə gör, onlayn vitrini öz kanalında sat."
+      content="Paltarı seç, özündə gör, QR ilə al. Mağaza sahibləri üçün 14 günlük risksiz virtual paltar sınağı."
     />
     <link rel="icon" href="/static/favicon.png?v=4" type="image/png" />
     <link rel="apple-touch-icon" href="/static/favicon.png?v=4" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Fraunces:opsz,wght@9..144,500;9..144,600&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Gloock&family=Hanken+Grotesk:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="/static/vitrin-landing.css?v=6" />
+    <link rel="stylesheet" href="/static/vitrin-landing.css?v=5" />
   </head>
   <body>
     <div class="page">
       <header class="site-header">
         <div class="wrap header-inner">
-          <a href="#top" class="logo" aria-label="Vitrin ana səhifə">VİTRİN<span>.</span></a>
+          <a href="#top" class="logo" aria-label="VİTRİN ana səhifə">VİTRİN<span>.</span></a>
           <nav class="nav-desktop" aria-label="Əsas menyu">
-            <a href="#xidmetler">Xidmətlər</a>
             <a href="#nece">Necə işləyir</a>
+            <a href="#tarif">Tarif</a>
             <a href="#sual">Suallar</a>
-            <a href="/partners">Giriş</a>
+            <div class="nav-dropdown" data-dropdown>
+              <button type="button" class="nav-trigger" aria-expanded="false" aria-haspopup="true">
+                Partners
+                <span class="nav-chevron" aria-hidden="true"></span>
+              </button>
+              <div class="nav-menu" role="menu">
+                <a class="nav-menu-item" role="menuitem" href="/partners">
+                  <span class="nav-menu-icon" aria-hidden="true">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                      <path d="M3 21h18M5 21V8l7-4 7 4v13M9 21v-6h6v6" />
+                    </svg>
+                  </span>
+                  <span>
+                    <strong>Satıcı paneli</strong>
+                    <small>Mağaza kabinetinə daxil ol — məhsul, VTO, vitrin</small>
+                  </span>
+                </a>
+                <a class="nav-menu-item" role="menuitem" href="/admin">
+                  <span class="nav-menu-icon" aria-hidden="true">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                      <path d="M12 3l8 4v5c0 5-3.5 8.5-8 9-4.5-.5-8-4-8-9V7l8-4z" />
+                      <path d="M9 12l2 2 4-4" />
+                    </svg>
+                  </span>
+                  <span>
+                    <strong>Marketplace Admin</strong>
+                    <small>Satıcı və məhsul yoxlaması — idarəetmə</small>
+                  </span>
+                </a>
+              </div>
+            </div>
           </nav>
           <div class="header-actions">
-            <a class="btn btn-ghost btn-pill" href="/partners">Giriş</a>
-            <a class="btn btn-primary btn-pill" href="/partners?mode=register">Qoşul</a>
+            <a class="btn btn-ghost btn-pill" href="/partners">Partners giriş</a>
             <button type="button" class="nav-mobile-btn" aria-controls="mobile-nav" aria-expanded="false">
               Menyu
             </button>
           </div>
         </div>
         <div id="mobile-nav" class="nav-mobile wrap" hidden>
-          <a href="#xidmetler">Xidmətlər</a>
           <a href="#nece">Necə işləyir</a>
+          <a href="#tarif">Tarif</a>
           <a href="#sual">Suallar</a>
-          <a href="/partners">Giriş</a>
-          <a href="/partners?mode=register">Qoşul</a>
-          <a href="/admin">Admin</a>
+          <a href="/partners">Satıcı paneli</a>
+          <a href="/admin">Marketplace Admin</a>
         </div>
       </header>
       <script>
         (function () {
+          const root = document.querySelector("[data-dropdown]");
+          const trigger = root && root.querySelector(".nav-trigger");
           const mobileBtn = document.querySelector(".nav-mobile-btn");
           const mobileNav = document.getElementById("mobile-nav");
+          if (trigger && root) {
+            trigger.addEventListener("click", (e) => {
+              e.stopPropagation();
+              const open = root.classList.toggle("is-open");
+              trigger.setAttribute("aria-expanded", open ? "true" : "false");
+            });
+            document.addEventListener("click", () => {
+              root.classList.remove("is-open");
+              trigger.setAttribute("aria-expanded", "false");
+            });
+          }
           if (mobileBtn && mobileNav) {
             mobileBtn.addEventListener("click", () => {
               const open = mobileNav.hasAttribute("hidden");
@@ -63,85 +104,183 @@
 
       <main id="top">
         <section class="hero wrap">
-          <div class="hero-copy">
-            <p class="eyebrow">Virtual Try-On · Virtual Vitrin</p>
-            <h1 class="display">Məhsulu <em>özündə</em> gör.<br />Vitrini özündə saxla.</h1>
+          <div>
+            <h1 class="display">Alış qərarı <em>ekranda</em> verilir.</h1>
             <p class="lede">
-              Vitrin marketplace deyil. Partnyorlar VTO, Virtual Vitrin və ya hər ikisini aktiv edir;
-              satış öz kanallarında davam edir.
+              Paltarı seç, özündə gör, QR ilə al. Soyunma otağına növbə olmasın.
             </p>
             <div class="hero-cta">
-              <a class="btn btn-primary" href="/partners?mode=register">Qoşul</a>
-              <a class="btn btn-ghost" href="#xidmetler">Xidmətlərə bax</a>
+              <a
+                class="btn btn-primary"
+                href="https://wa.me/994773219816?text=Salam%2C%20V%C4%B0TR%C4%B0N%2014%20g%C3%BCnl%C3%BCk%20s%C4%B1naq%20haqq%C4%B1nda%20m%C9%99lumat%20almaq%20ist%C9%99yir%C9%99m."
+                target="_blank"
+                rel="noopener noreferrer"
+                >14 gün pulsuz sına</a
+              >
+              <a class="btn btn-ghost" href="/mirror?store=demo-geyim">Demonu gör →</a>
             </div>
           </div>
-          <div class="hero-panel" aria-hidden="true">
-            <div class="hero-card hero-card-a">
-              <span class="hero-tag">VTO</span>
-              <strong>Kamera ilə sına</strong>
-              <p>Eynək və saatı canlı üzdə / biləkdə göstər.</p>
-            </div>
-            <div class="hero-card hero-card-b">
-              <span class="hero-tag">Vitrin</span>
-              <strong>İctimai vitrin səhifəsi</strong>
-              <p>Məhsullarını yerləşdir — alış öz saytında və ya WhatsApp-da.</p>
-            </div>
+          <div class="hero-media">
+            <div class="hero-media-shade" aria-hidden="true"></div>
+            <img
+              src="/static/marketing/vto-phone.png"
+              alt="Telefonda virtual paltar sınağı"
+              width="600"
+              height="750"
+              fetchpriority="high"
+            />
           </div>
         </section>
 
-        <section id="xidmetler" class="wrap section services">
-          <h2 class="display-sm">İki xidmət, bir panel</h2>
-          <p class="section-lede">
-            Qoşulandan sonra satıcı panelində yalnız VTO, yalnız Virtual Vitrin və ya hər ikisini
-            seçə bilərsiniz.
-          </p>
-          <div class="service-grid">
-            <article class="service-card">
-              <h3>Virtual Try-On (VTO)</h3>
-              <p>
-                Şəkil və ya kamera ilə məhsulu müştərinin üzündə və ya biləyində göstərin. Embed
-                snippet və SDK ilə öz saytınıza qoşulur.
-              </p>
-              <ul>
-                <li>Studio ilə məhsul hazırlama</li>
-                <li>/embed və eynek-vto.js uyğunluğu</li>
-                <li>Mağaza API açarı ilə inteqrasiya</li>
-              </ul>
-            </article>
-            <article class="service-card">
-              <h3>Virtual Vitrin</h3>
-              <p>
-                Öz ictimai vitrin səhifəniz: məhsulları yerləşdirin, dizaynı tənzimləyin. Alış
-                Vitrində olmur — müştəri sizin kanalınıza yönəlir.
-              </p>
-              <ul>
-                <li>/s/mağaza-slug ictimai səhifə</li>
-                <li>Tema, loqo, WhatsApp əlaqə</li>
-                <li>Admin təsdiqindən sonra canlı</li>
-              </ul>
-            </article>
+        <div class="trust-bar">
+          <div class="wrap trust-grid">
+            <div><span class="trust-num">0%</span> <span class="trust-label">satışdan komissiya</span></div>
+            <div><span class="trust-num">~1 saat</span> <span class="trust-label">quraşdırma</span></div>
+            <div><span class="trust-num">Chrome</span> <span class="trust-label">brauzerində işləyir</span></div>
           </div>
-        </section>
+        </div>
 
         <section id="nece" class="wrap section">
           <h2 class="display-sm">Necə işləyir</h2>
+          <p class="section-lede">
+            Müştəri geyinmədən seçir, əmin olur və QR ilə sifarişi tamamlayır.
+          </p>
           <ol class="steps">
             <li>
               <span class="step-num">01</span>
-              <h3>Qoşul</h3>
-              <p>Qeydiyyatdan keçin — satıcı paneli dərhal açılır.</p>
+              <h3>Vitrin</h3>
+              <p>Mağaza panelinə paltarın şəkli, ölçüsü və qiyməti yüklənir.</p>
             </li>
             <li>
               <span class="step-num">02</span>
-              <h3>Xidməti seç</h3>
-              <p>VTO, Virtual Vitrin və ya hər ikisini aktiv edin.</p>
+              <h3>Sınaq</h3>
+              <p>Müştəri güzgüdə və ya ayrıca linklə paltarı özündə görür.</p>
             </li>
             <li>
               <span class="step-num">03</span>
-              <h3>Yerləşdir</h3>
-              <p>Məhsul əlavə edin, embed və ya vitrin linkini paylaşın. Satış sizdə qalır.</p>
+              <h3>Ödəniş</h3>
+              <p>Ölçünü seçir, ödəniş QR-ını oxuyub sifarişi tamamlayır.</p>
             </li>
           </ol>
+        </section>
+
+        <section class="benefits">
+          <div class="wrap benefits-grid">
+            <img
+              class="mirror-photo"
+              src="/static/marketing/tryon-monitor.jpg"
+              alt="Mağazada ayaqlı monitorla virtual geyim sınağı"
+              width="1152"
+              height="1440"
+              loading="lazy"
+            />
+            <div>
+              <h2 class="display-sm">Mağaza üçün faydalar</h2>
+              <dl class="benefit-list">
+                <div>
+                  <dt>Müştəri tez seçir</dt>
+                  <dd>
+                    Paltarı geyinmədən özündə görür, tərəddüd azalır və kassaya daha əmin yaxınlaşır.
+                  </dd>
+                </div>
+                <div>
+                  <dt>Növbə azalır</dt>
+                  <dd>
+                    Soyunma otağında gözləmə azalır, eyni vaxtda daha çox müştəri seçim edir.
+                  </dd>
+                </div>
+                <div>
+                  <dt>Paltarlarınız korlanmır</dt>
+                  <dd>
+                    Dəfələrlə geyinib-çıxarma azaldıqca ləkə, qırışma və zədələnmə xeyli düşür.
+                  </dd>
+                </div>
+                <div>
+                  <dt>Vitrinə maraq və imic</dt>
+                  <dd>
+                    Güzgü və telefon eyni vitrini açır; diqqət və müasir mağaza hissi artır.
+                  </dd>
+                </div>
+              </dl>
+            </div>
+          </div>
+        </section>
+
+        <section id="tarif" class="wrap section">
+          <h2 class="display-sm">Tarif</h2>
+          <p class="section-lede">
+            Abunəyə sınaq daxildir. Hər sınaq 30 saniyədir. Komissiya yoxdur — yalnız istifadə.
+          </p>
+          <div class="pricing">
+            <article class="price-card">
+              <div class="price-head">
+                <h3>Sınaq</h3>
+                <span>14 gün</span>
+              </div>
+              <p class="price-amount"><span class="display-price">0</span> AZN</p>
+              <p class="price-extra">Daxil: 50 sınaq · sonra 0.80 AZN / sınaq</p>
+              <p class="price-desc">Abunə yoxdur. Mağazanızda risksiz yoxlayın.</p>
+              <a
+                class="btn btn-ghost price-btn"
+                href="https://wa.me/994773219816?text=Salam%2C%20V%C4%B0TR%C4%B0N%2014%20g%C3%BCnl%C3%BCk%20s%C4%B1naq%20haqq%C4%B1nda%20m%C9%99lumat%20almaq%20ist%C9%99yir%C9%99m."
+                target="_blank"
+                rel="noopener noreferrer"
+                >Sınağı başlat</a
+              >
+            </article>
+            <article class="price-card">
+              <div class="price-head">
+                <h3>Giriş</h3>
+                <span>Kiçik vitrinlər</span>
+              </div>
+              <p class="price-amount"><span class="display-price">99</span> AZN / ay</p>
+              <p class="price-extra">Daxil: 80 sınaq · sonra 1.00 AZN / sınaq</p>
+              <p class="price-desc">1 güzgü, hər sınaq 30 san. Sadəcə reklamlar üçün idealdır.</p>
+              <a
+                class="btn btn-ghost price-btn"
+                href="https://wa.me/994773219816?text=Salam%2C%20V%C4%B0TR%C4%B0N%20Giri%C5%9F%20paketi%20(99%20AZN%2C%2080%20s%C4%B1naq)%20haqq%C4%B1nda%20m%C9%99lumat%20almaq%20ist%C9%99yir%C9%99m."
+                target="_blank"
+                rel="noopener noreferrer"
+                >Girişi seç</a
+              >
+            </article>
+            <article class="price-card price-card-dark">
+              <div class="price-head">
+                <h3>Standart</h3>
+                <span>Əsas seçim</span>
+              </div>
+              <p class="price-amount"><span class="display-price">249</span> AZN / ay</p>
+              <p class="price-extra">Daxil: 200 sınaq · sonra 0.80 AZN / sınaq</p>
+              <p class="price-desc">
+                Ayın əvvəlində 249 AZN — 200 dəfə × 30 san sınaq daxildir. Artıq hər sınaq 0.80 AZN.
+                Prioritet dəstək.
+              </p>
+              <a
+                class="btn btn-primary price-btn"
+                href="https://wa.me/994773219816?text=Salam%2C%20V%C4%B0TR%C4%B0N%20Standart%20paketi%20(249%20AZN%2C%20200%20s%C4%B1naq)%20haqq%C4%B1nda%20m%C9%99lumat%20almaq%20ist%C9%99yir%C9%99m."
+                target="_blank"
+                rel="noopener noreferrer"
+                >Standartı seç</a
+              >
+            </article>
+          </div>
+          <p class="tarif-note">
+            80 qəpik bahadır? Bir geyim 60–80 AZN-dirsə, güzgü gün ərzində cəmi 1 əlavə paltar
+            satdırsa, bütün günün sınaq xərcini artıqlaması ilə çıxarır.
+          </p>
+          <div class="custom-pack">
+            <div>
+              <h3>Sizə özəl paket</h3>
+              <p>Şəbəkə, brend totemi, mall və ya korporativ tədbir — qiymət görüşdə razılaşdırılır.</p>
+            </div>
+            <a
+              class="custom-link"
+              href="https://wa.me/994773219816?text=Salam%2C%20V%C4%B0TR%C4%B0N%20%C3%BCz%C9%99r%C9%99%20%C3%B6z%C9%99l%20paket%20haqq%C4%B1nda%20m%C9%99lumat%20almaq%20ist%C9%99yir%C9%99m."
+              target="_blank"
+              rel="noopener noreferrer"
+              >Fərdi təklif al →</a
+            >
+          </div>
         </section>
 
         <section id="sual" class="faq">
@@ -149,23 +288,32 @@
             <h2 class="display-sm">Suallar</h2>
             <div class="faq-list">
               <details open>
-                <summary>Vitrin marketplace-dir?<span>+</span></summary>
+                <summary>Virtual sınaq necə işləyir?<span>+</span></summary>
                 <p>
-                  Xeyr. Vitrində səbət, ödəniş və komissiya yoxdur. Alış partnyorun öz saytı,
-                  WhatsApp və ya digər kanalında baş verir.
+                  Müştəri güzgüdə və ya telefonda paltar seçir. Sistem onu canlı kamerada və ya
+                  şəkildə geyindirir. Ölçü seçib QR ilə sifariş edir.
                 </p>
               </details>
               <details>
-                <summary>Yalnız VTO istifadə edə bilərəm?<span>+</span></summary>
+                <summary>Yalnız mağazada işləyir?<span>+</span></summary>
                 <p>
-                  Bəli. Panel hesabında VTO və Virtual Vitrini ayrı-ayrı yandırır / söndürürsünüz.
+                  Xeyr. Eyni vitrin ayrıca linklə də açılır: adam QR oxuyur, sınayır və sifariş
+                  edir. Güzgü mağazada əlavə kanal kimi qalır.
                 </p>
               </details>
               <details>
-                <summary>eynek.store inteqrasiyası pozulur?<span>+</span></summary>
+                <summary>Bir neçə mağaza eyni anda işləyə bilər?<span>+</span></summary>
                 <p>
-                  Xeyr. Mövcud /embed, /sdk və /v1 API axınları saxlanır. eynek-store mağazası əvvəlki
-                  kimi işləyir.
+                  Vitrin, panel və ödəniş paralel işləyir. Trafik artdıqca paralel canlı seanslar
+                  artırılır.
+                </p>
+              </details>
+              <details>
+                <summary>Ödəniş necə aparılır?<span>+</span></summary>
+                <p>
+                  Müştəri paltar üçün ekrandakı QR ilə ödəyir. VİTRİN abunəsi və sınaqlar isə
+                  mağaza sahibinə aiddir — satışdan komissiya tutulmur. Hər sınaq 30 saniyədir;
+                  paketdəki sınaqlar bitəndən sonra yalnız artıq istifadə ödənilir.
                 </p>
               </details>
             </div>
@@ -174,19 +322,21 @@
 
         <section class="cta">
           <div class="wrap cta-inner">
-            <h2 class="display-lg">Bu həftə vitrininizi açın.</h2>
-            <a class="btn btn-invert" href="/partners?mode=register">Qoşul</a>
+            <h2 class="display-lg">Vitrininizi bu həftə açın.</h2>
+            <a
+              class="btn btn-invert"
+              href="https://wa.me/994773219816?text=Salam%2C%20V%C4%B0TR%C4%B0N%2014%20g%C3%BCnl%C3%BCk%20s%C4%B1naq%20haqq%C4%B1nda%20m%C9%99lumat%20almaq%20ist%C9%99yir%C9%99m."
+              target="_blank"
+              rel="noopener noreferrer"
+              >WhatsApp-da yazın</a
+            >
           </div>
         </section>
       </main>
 
       <footer class="site-footer wrap">
         <span>© 2026 VİTRİN</span>
-        <div class="footer-links">
-          <a href="/partners">Satıcı paneli</a>
-          <a href="/admin">Admin</a>
-          <a href="/studio">Studio</a>
-        </div>
+        <span>+994 77 321 98 16</span>
       </footer>
     </div>
   </body>

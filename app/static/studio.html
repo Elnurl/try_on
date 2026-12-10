@@ -6,6 +6,7 @@
     <title>Eynek VTO Studio</title>
     <link rel="icon" href="/static/favicon.svg" />
     <link rel="stylesheet" href="/static/app.css?v=2" />
+    <script src="/static/vendor/qr/qrcode.js" defer></script>
     <script type="importmap">
       {
         "imports": {
@@ -14,6 +15,16 @@
         }
       }
     </script>
+    <style>
+      .tryon-box {
+        margin-top: 14px; padding: 12px 14px; border: 1px solid var(--line);
+        border-radius: 12px; background: #fff; display: grid; gap: 8px;
+      }
+      .tryon-box .kicker { font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+      .tryon-box a { word-break: break-all; font-size: 13px; font-weight: 600; }
+      .tryon-box .tryon-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+      .tryon-box img { width: 88px; height: 88px; border-radius: 8px; background: #fff; }
+    </style>
   </head>
   <body>
     <div class="wrap">
@@ -86,6 +97,14 @@
                 <button class="btn" type="button" id="tryBtn">Kamerada yoxla</button>
                 <button class="btn ghost" type="button" id="codeBtn">Sayt üçün kod</button>
               </div>
+              <div class="tryon-box" id="tryOnBox" hidden>
+                <div class="kicker">Sınama / QR</div>
+                <a id="tryOnLink" href="#" target="_blank" rel="noopener"></a>
+                <div class="tryon-actions">
+                  <button class="btn small ghost" type="button" id="tryOnCopy">Kopyala</button>
+                  <div id="tryOnQr"></div>
+                </div>
+              </div>
               <pre class="code" id="code" hidden></pre>
             </div>
           </div>
@@ -99,6 +118,6 @@
       </div>
     </div>
     <script src="/sdk/eynek-vto.js" data-store="demo" defer></script>
-    <script type="module" src="/static/studio.js?v=51"></script>
+    <script type="module" src="/static/studio.js?v=52"></script>
   </body>
 </html>

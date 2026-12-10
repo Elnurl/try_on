@@ -20,10 +20,10 @@
       <div class="login-card">
         <div class="login-brand">
           <div class="logo-word">VİTRİN</div>
-          <span class="pill-badge">VİTRİN ADMIN</span>
+          <span class="pill-badge">MARKETPLACE ADMIN</span>
         </div>
         <h1>Admin girişi</h1>
-        <p class="lead">Partnyor, mağaza, API açarı və plan/limit idarəsi.</p>
+        <p class="lead">Platform sahibi paneli — mağaza və məhsul yoxlaması.</p>
         <form id="loginForm" autocomplete="on">
           <label class="field">
             Admin parolu
@@ -52,7 +52,7 @@
         <div class="sidebar-top">
           <div class="brand-block">
             <div class="logo-word">VİTRİN</div>
-            <span class="pill-badge">VİTRİN ADMIN</span>
+            <span class="pill-badge">MARKETPLACE ADMIN</span>
           </div>
 
           <div class="admin-card">
@@ -68,7 +68,7 @@
             </div>
           </div>
 
-          <nav class="side-nav" aria-label="Admin menyu">
+          <nav class="side-nav" aria-label="Marketplace menyu">
             <button type="button" class="nav-item is-active" data-nav="stores">
               <span class="nav-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -77,7 +77,7 @@
                   <path d="M10 20v-6h4v6" />
                 </svg>
               </span>
-              <span>Partnyorlar</span>
+              <span>Satıcı müraciətləri</span>
               <span class="nav-count" id="navStoresCount" hidden>0</span>
             </button>
             <button type="button" class="nav-item" data-nav="products">
@@ -165,18 +165,17 @@
         <!-- Satıcı müraciətləri / mağazalar -->
         <section class="view" id="view-stores" data-view="stores">
           <header class="page-head">
-            <h1>Partnyor və mağaza yoxlaması</h1>
+            <h1>Marketplace yoxlaması</h1>
             <p class="page-sub">
-              Qoşulan partnyorları təsdiqləyin; plan, slug və API açarını idarə edin. Vitrin
-              marketplace deyil — sifariş yoxdur.
+              Satıcı müraciətlərini və ictimai kataloqa çıxacaq məhsulları nəzərdən keçirin.
             </p>
           </header>
 
-          <h2 class="section-title">Partnyorlar <span class="count" id="storesSectionCount">(0)</span></h2>
+          <h2 class="section-title">Satıcı müraciətləri <span class="count" id="storesSectionCount">(0)</span></h2>
           <p class="panel-note" style="margin-top: -6px">
-            Öz-özünə qeydiyyat «pending» statusu ilə gəlir. Təsdiqləyin ki, ictimai
-            <code>/s/…</code> vitrin açılsın. Satıcı paneli:
-            <a href="/partners" target="_blank">/partners</a>.
+            Partner girişi olmayan mağazalar «gözləyən» kimi göstərilir. Plan, slug və parol
+            təyin edin — satıcı <a href="/partners" target="_blank">/partners</a> paneline daxil ola
+            bilər.
           </p>
           <div class="card-list" id="storesList"></div>
 
@@ -199,10 +198,10 @@
         <section class="view" id="view-products" data-view="products" hidden>
           <header class="page-head page-head-row">
             <div>
-              <h1>Vitrin yoxlaması</h1>
+              <h1>Marketplace yoxlaması</h1>
               <p class="page-sub">
-                Satıcıların göndərdiyi stoku təsdiq və ya rədd edin. Təsdiqdən sonra ictimai
-                vitrində görünür.
+                Satıcıların göndərdiyi stoku görün, 3D model (.glb) əlavə edin, sonra təsdiq və ya
+                rədd edin. Model olan təsdiqlənmiş məhsullar vitrində sınama + QR alır.
               </p>
             </div>
             <div class="page-actions">
@@ -215,6 +214,15 @@
           <p class="error" id="productsError"></p>
           <div class="card-list" id="pendingProducts"></div>
 
+          <h2 class="section-title" style="margin-top: 28px">
+            Model lazım olanlar <span class="count" id="needModelCount">(0)</span>
+          </h2>
+          <p class="panel-note">
+            Təsdiqlənmiş, amma hələ 3D modeli olmayan məhsullar — burada .glb əlavə edin ki, sınama
+            linki və QR yaranısın.
+          </p>
+          <div class="card-list" id="needModelProducts"></div>
+
           <h2 class="section-title" style="margin-top: 28px">Qərar jurnalı</h2>
           <div class="log-list" id="decisionLog"></div>
         </section>
@@ -222,7 +230,7 @@
         <!-- İstifadəçilər -->
         <section class="view" id="view-users" data-view="users" hidden>
           <header class="page-head">
-            <h1>Vitrin yoxlaması</h1>
+            <h1>Marketplace yoxlaması</h1>
             <p class="page-sub">
               Satıcı paneli və saytdakı istifadəçi mesajları. Yeni satıcı müraciətləri ayrıca
               «Satıcı müraciətləri» tabındadır.
@@ -263,7 +271,7 @@
         <!-- Abunələr -->
         <section class="view" id="view-subs" data-view="subs" hidden>
           <header class="page-head">
-            <h1>Vitrin yoxlaması</h1>
+            <h1>Marketplace yoxlaması</h1>
             <p class="page-sub">Xəbər bülleteni və waitlist abunələri.</p>
           </header>
           <h2 class="section-title">Abunələr <span class="count">(0)</span></h2>

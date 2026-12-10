@@ -27,6 +27,63 @@ async function api(path, opts = {}) {
   return data;
 }
 
+function tryOnUrl(m) {
+  if (!m || !m.store || !m.sku) return "";
+  return `${location.origin}/embed?store=${encodeURIComponent(m.store)}&sku=${encodeURIComponent(m.sku)}`;
+}
+
+function makeQrImg(text) {
+  if (!window.qrcode || !text) return null;
+  try {
+    const qr = window.qrcode(0, "M");
+    qr.addData(text);
+    qr.make();
+    const wrap = document.createElement("div");
+    wrap.innerHTML = qr.createImgTag(3, 2).trim();
+    return wrap.querySelector("img");
+  } catch {
+    return null;
+  }
+}
+
+async function copyText(text) {
+  if (!text) return;
+  try {
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
+    else {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+function fillTryOnBox(m) {
+  const box = $("tryOnBox");
+  const link = $("tryOnLink");
+  const qrHost = $("tryOnQr");
+  const url = tryOnUrl(m);
+  if (!box || !link || !qrHost || !url) {
+    if (box) box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  link.href = url;
+  link.textContent = url.replace(/^https?:\/\//, "");
+  qrHost.innerHTML = "";
+  const img = makeQrImg(url);
+  if (img) {
+    img.alt = "QR";
+    qrHost.appendChild(img);
+  }
+  $("tryOnCopy").onclick = () => copyText(url);
+}
+
 function escapeHtml(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
@@ -199,6 +256,7 @@ async function showResult(m) {
     }
   }
   $("code").hidden = true;
+  fillTryOnBox(m);
   $("tryBtn").onclick = () => window.EynekVTO && window.EynekVTO.open({ store: m.store, sku: m.sku, cart: false });
   $("codeBtn").onclick = () => {
     $("code").hidden = !$("code").hidden;
@@ -280,11 +338,16 @@ async function loadList() {
     const dlBtn = m.model
       ? `<a class="btn small ghost" href="${escapeHtml(m.model)}" download="${escapeHtml(m.sku)}.glb">GLB</a>`
       : "";
+    const link = tryOnUrl(m);
+    const linkBtn = link
+      ? `<a class="btn small ghost" href="${escapeHtml(link)}" target="_blank" rel="noopener">Sınama</a>`
+      : "";
     el.innerHTML = `<img src="${escapeHtml(m.thumb)}" alt="" loading="lazy" />
       <div><b>${escapeHtml(m.name || m.sku)}</b><div class="muted">${escapeHtml(m.sku)} · ${Math.round(m.widthMm)} mm${badge}</div></div>
       <div class="actions">
         <button class="btn small" data-act="try">Yoxla</button>
         <button class="btn small ghost" data-act="view">Bax</button>
+        ${linkBtn}
         ${dlBtn}
         <button class="btn small danger" data-act="del">Sil</button>
       </div>`;

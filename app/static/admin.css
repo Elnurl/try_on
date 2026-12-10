@@ -743,8 +743,51 @@ code {
 }
 
 .glb-field input[type="file"] {
-  max-width: 160px;
+  max-width: 220px;
   font-size: 12px;
+}
+
+.model-upload {
+  margin: 10px 0 12px;
+  padding: 10px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  background: #fafaf8;
+  display: grid;
+  gap: 8px;
+}
+
+.model-upload-label {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--ink, #1a1a1a);
+}
+
+.model-upload-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.model-badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  vertical-align: middle;
+}
+
+.model-badge.model-ok {
+  background: #e8f6ee;
+  color: #1b6b3a;
+}
+
+.model-badge.model-miss {
+  background: #fff1e8;
+  color: #9a4a12;
 }
 
 /* Decision log */

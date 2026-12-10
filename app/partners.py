@@ -29,6 +29,7 @@ from app.storage import (
     PARTNER_TOKEN_TTL,
     PRODUCTS,
     approve_partner_product,
+    attach_product_glb,
     delete_product,
     ensure_store,
     get_product,
@@ -36,20 +37,14 @@ from app.storage import (
     issue_partner_token,
     list_all_products,
     list_products,
-    list_stores,
-    normalize_partner_plan,
     partner_profile,
-    plan_has_vitrin,
     product_dir,
     product_has_model,
     product_status,
     read_partner_token,
-    register_partner,
     reject_partner_product,
     save_partner_submission,
     set_partner_credentials,
-    set_partner_plan,
-    set_partner_status,
     set_store_commerce,
     store_id_for_slug,
     update_product_manifest,
@@ -75,19 +70,10 @@ class PartnerLoginRequest(BaseModel):
     password: str
 
 
-class PartnerRegisterRequest(BaseModel):
-    storeId: str = Field(min_length=2, max_length=48)
-    password: str = Field(min_length=6, max_length=128)
-    name: str = Field(default="", max_length=120)
-    plan: str = "both"
-    publicSlug: str = ""
-
-
 class PartnerAdminRequest(BaseModel):
     password: str = Field(min_length=6)
-    plan: str = "both"
+    plan: str = "vto"
     publicSlug: str = ""
-    partnerStatus: str | None = None
 
 
 class PartnerThemePatch(BaseModel):
@@ -109,12 +95,7 @@ class PartnerMePatch(BaseModel):
     logoUrl: str | None = None
     instagram: str | None = None
     website: str | None = None
-    plan: str | None = None
     theme: PartnerThemePatch | None = None
-
-
-class PartnerStatusBody(BaseModel):
-    status: str = Field(min_length=1)
 
 
 class RejectBody(BaseModel):
@@ -221,7 +202,7 @@ def _partner_product(m: dict, base: str = "", buy_enabled: bool | None = None) -
     return out
 
 
-def _session_payload(store_id: str, token: str | None = None, api_key: str | None = None) -> dict:
+def _session_payload(store_id: str, token: str | None = None) -> dict:
     profile = partner_profile(store_id)
     if not profile or not profile.get("hasPartnerLogin"):
         raise HTTPException(status_code=401, detail="Partner girişi aktiv deyil.")
@@ -230,9 +211,6 @@ def _session_payload(store_id: str, token: str | None = None, api_key: str | Non
         "name": profile["name"],
         "plan": profile["plan"],
         "slug": profile["slug"],
-        "partnerStatus": profile.get("partnerStatus") or "pending",
-        "vtoEnabled": bool(profile.get("vtoEnabled")),
-        "vitrinEnabled": bool(profile.get("vitrinEnabled")),
         "buyEnabled": bool(profile.get("buyEnabled")),
         "whatsapp": profile.get("whatsapp") or "",
         "tagline": profile.get("tagline") or "",
@@ -243,8 +221,6 @@ def _session_payload(store_id: str, token: str | None = None, api_key: str | Non
     }
     if token is not None:
         out["token"] = token
-    if api_key is not None:
-        out["apiKey"] = api_key
     return out
 
 
@@ -278,18 +254,12 @@ def _jpeg_or_png_to_jpeg(data: bytes) -> bytes:
 
 
 def seed_partner_demo() -> None:
-    """Ensure demo-watch partner store exists (password demo1234, plan=both)."""
+    """Ensure demo-watch partner store exists (password demo1234, plan=vitrin)."""
     ensure_store("demo-watch", "Demo Watch Vitrin")
     # Always re-apply known local demo credentials so QA stays predictable.
-    set_partner_credentials(
-        "demo-watch",
-        "demo1234",
-        plan="both",
-        public_slug="demo-watch",
-        partner_status="approved",
-    )
-    set_store_commerce("demo-watch", buy_enabled=False, whatsapp="994501234567")
-    log.info("Seeded partner store demo-watch (plan=both, password=demo1234)")
+    set_partner_credentials("demo-watch", "demo1234", plan="vitrin", public_slug="demo-watch")
+    set_store_commerce("demo-watch", buy_enabled=True, whatsapp="994501234567")
+    log.info("Seeded partner store demo-watch (plan=vitrin, password=demo1234, buyEnabled=true)")
 
     # Stub watch SKUs so partner product list is non-empty before real uploads.
     demo_glb = STATIC / "watch-vto" / "demo" / "model.glb"
@@ -375,29 +345,6 @@ def partner_login(body: PartnerLoginRequest):
     return _session_payload(store_id, token)
 
 
-@router.post("/v1/partners/register")
-def partner_register(body: PartnerRegisterRequest):
-    """Public self-serve signup → partner session + one-time API key."""
-    store_id = body.storeId.strip().lower()
-    try:
-        plan = normalize_partner_plan(body.plan)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    slug = (body.publicSlug or store_id).strip().lower()
-    try:
-        _profile, api_key = register_partner(
-            store_id,
-            body.password,
-            name=body.name,
-            plan=plan,
-            public_slug=slug,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    token = issue_partner_token(store_id, PARTNER_TOKEN_TTL)
-    return _session_payload(store_id, token, api_key=api_key)
-
-
 @router.get("/v1/partners/me")
 def partner_me(store_id: PartnerStore):
     return _session_payload(store_id)
@@ -415,19 +362,11 @@ def partner_patch_me(store_id: PartnerStore, body: PartnerMePatch):
             body.logoUrl,
             body.instagram,
             body.website,
-            body.plan,
             body.theme,
         )
     )
     if not has_any:
         raise HTTPException(status_code=400, detail="Yenilənəcək sahə göndərin.")
-    if body.plan is not None:
-        try:
-            set_partner_plan(store_id, body.plan)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail="Mağaza tapılmadı.") from exc
     theme_dict = body.theme.model_dump(exclude_none=True) if body.theme is not None else None
     # Merge partial theme onto existing so omitted keys stay.
     if theme_dict is not None:
@@ -559,9 +498,7 @@ def public_store_by_slug(slug: str, request: Request):
     if not sid:
         raise HTTPException(status_code=404, detail="Mağaza tapılmadı.")
     profile = partner_profile(sid)
-    if not profile or not plan_has_vitrin(profile.get("plan")):
-        raise HTTPException(status_code=404, detail="Mağaza tapılmadı.")
-    if (profile.get("partnerStatus") or "") != "approved":
+    if not profile or profile.get("plan") != "vitrin":
         raise HTTPException(status_code=404, detail="Mağaza tapılmadı.")
     base = _base_url(request)
     buy = bool(profile.get("buyEnabled"))
@@ -633,13 +570,7 @@ def admin_set_partner(store_id: str, body: PartnerAdminRequest):
     if body.publicSlug and not valid_public_slug(slug):
         raise HTTPException(status_code=400, detail="Slug: kiçik hərf, rəqəm və '-' (2-48 simvol).")
     try:
-        profile = set_partner_credentials(
-            store_id,
-            body.password,
-            body.plan,
-            slug,
-            partner_status=body.partnerStatus or "approved",
-        )
+        profile = set_partner_credentials(store_id, body.password, body.plan, slug)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except KeyError as exc:
@@ -649,54 +580,8 @@ def admin_set_partner(store_id: str, body: PartnerAdminRequest):
         "name": profile["name"],
         "plan": profile["plan"],
         "slug": profile["slug"],
-        "partnerStatus": profile.get("partnerStatus"),
         "ok": True,
     }
-
-
-@router.post("/v1/admin/stores/{store_id}/partner-status", dependencies=[Depends(require_admin)])
-def admin_partner_status(store_id: str, body: PartnerStatusBody):
-    store_id = store_id.strip().lower()
-    if not valid_store_id(store_id) or not get_store(store_id):
-        raise HTTPException(status_code=404, detail="Mağaza tapılmadı.")
-    try:
-        profile = set_partner_status(store_id, body.status)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="Mağaza tapılmadı.") from exc
-    return {
-        "storeId": profile["storeId"],
-        "name": profile["name"],
-        "plan": profile["plan"],
-        "slug": profile["slug"],
-        "partnerStatus": profile.get("partnerStatus"),
-        "ok": True,
-    }
-
-
-@router.get("/v1/admin/partners", dependencies=[Depends(require_admin)])
-def admin_list_partners():
-    """Partner stores for admin approval queue."""
-    out = []
-    for store in list_stores():
-        profile = partner_profile(store["id"])
-        if not profile or not profile.get("hasPartnerLogin"):
-            continue
-        out.append(
-            {
-                "storeId": profile["storeId"],
-                "name": profile["name"],
-                "plan": profile["plan"],
-                "slug": profile["slug"],
-                "partnerStatus": profile.get("partnerStatus") or "pending",
-                "vtoEnabled": bool(profile.get("vtoEnabled")),
-                "vitrinEnabled": bool(profile.get("vitrinEnabled")),
-                "created": store.get("created"),
-            }
-        )
-    out.sort(key=lambda row: (0 if row["partnerStatus"] == "pending" else 1, row["name"].lower()))
-    return {"partners": out}
 
 
 @router.get("/v1/admin/partner-products", dependencies=[Depends(require_admin)])
@@ -720,6 +605,39 @@ def admin_partner_products(request: Request, status: str = "pending"):
         row["plan"] = (profile or {}).get("plan") or ""
         out.append(row)
     return {"status": want or "all", "products": out}
+
+
+@router.post(
+    "/v1/admin/partner-products/{store_id}/{sku}/model",
+    dependencies=[Depends(require_admin)],
+)
+async def admin_attach_partner_model(store_id: str, sku: str, request: Request):
+    """Attach / replace 3D .glb on a seller product (pending or approved). Does not change status."""
+    store_id = store_id.strip().lower()
+    sku = sku.strip()
+    if not valid_store_id(store_id) or not valid_sku(sku):
+        raise HTTPException(status_code=400, detail="Yanlış mağaza və ya SKU.")
+    if not get_product(store_id, sku):
+        raise HTTPException(status_code=404, detail="Məhsul tapılmadı.")
+
+    ctype = (request.headers.get("content-type") or "").lower()
+    if "multipart/form-data" not in ctype:
+        raise HTTPException(status_code=400, detail="3D model (.glb) faylı göndərin.")
+    form = await request.form()
+    upload = form.get("glb")
+    if upload is None or not hasattr(upload, "read"):
+        raise HTTPException(status_code=400, detail="3D model (.glb) faylı lazımdır.")
+    glb_bytes = await _read_bytes(upload, "3D model (.glb)", MAX_GLB)  # type: ignore[arg-type]
+    if not glb_bytes:
+        raise HTTPException(status_code=400, detail="3D model (.glb) faylı lazımdır.")
+
+    try:
+        updated = attach_product_glb(store_id, sku, glb_bytes)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not updated:
+        raise HTTPException(status_code=404, detail="Məhsul tapılmadı.")
+    return _partner_product(updated)
 
 
 @router.post(

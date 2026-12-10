@@ -6,24 +6,12 @@
 
   const $ = (id) => document.getElementById(id);
 
-  const API_KEY_STORAGE = "vitrin.partners.apiKey";
-
   const els = {
     loginScreen: $("loginScreen"),
     loginForm: $("loginForm"),
-    registerForm: $("registerForm"),
     storeId: $("storeId"),
     password: $("password"),
     loginBtn: $("loginBtn"),
-    registerBtn: $("registerBtn"),
-    regName: $("regName"),
-    regStoreId: $("regStoreId"),
-    regPassword: $("regPassword"),
-    authTitle: $("authTitle"),
-    authLead: $("authLead"),
-    loginHint: $("loginHint"),
-    tabLogin: $("tabLogin"),
-    tabRegister: $("tabRegister"),
     loginError: $("loginError"),
     appShell: $("appShell"),
     sidebar: $("sidebar"),
@@ -33,15 +21,7 @@
     sidebarStoreName: $("sidebarStoreName"),
     sidebarAvatar: $("sidebarAvatar"),
     navProductCount: $("navProductCount"),
-    navVto: $("navVto"),
-    navVitrin: $("navVitrin"),
     vitrinReturnLink: $("vitrinReturnLink"),
-    partnerStatusBanner: $("partnerStatusBanner"),
-    dashVtoToggle: $("dashVtoToggle"),
-    dashVitrinToggle: $("dashVitrinToggle"),
-    acctVtoToggle: $("acctVtoToggle"),
-    acctVitrinToggle: $("acctVitrinToggle"),
-    servicesError: $("servicesError"),
     kpiTotal: $("kpiTotal"),
     kpiActive: $("kpiActive"),
     kpiDraft: $("kpiDraft"),
@@ -89,12 +69,6 @@
     themeOverlay: $("themeOverlay"),
     overlayLabel: $("overlayLabel"),
     themeHeroUrl: $("themeHeroUrl"),
-    embedSnippet: $("embedSnippet"),
-    copyEmbedBtn: $("copyEmbedBtn"),
-    apiKeyNote: $("apiKeyNote"),
-    apiKeyRow: $("apiKeyRow"),
-    apiKeyInput: $("apiKeyInput"),
-    copyApiKeyBtn: $("copyApiKeyBtn"),
     uploadForm: $("uploadForm"),
     uploadBtn: $("uploadBtn"),
     uploadError: $("uploadError"),
@@ -113,9 +87,6 @@
   let toastTimer = 0;
   let currentView = "overview";
   let selectedSkin = "minimal";
-  let rememberedApiKey = sessionStorage.getItem(API_KEY_STORAGE) || "";
-  let authMode = "login";
-  let savingPlan = false;
 
   function readSession() {
     try {
@@ -126,30 +97,13 @@
     }
   }
 
-  function planFromToggles(vtoOn, vitrinOn) {
-    if (vtoOn && vitrinOn) return "both";
-    if (vtoOn) return "vto";
-    if (vitrinOn) return "vitrin";
-    return "";
-  }
-
   function saveAuth(payload) {
     token = payload.token || token || "";
-    const plan = payload.plan || "both";
-    const vtoEnabled =
-      payload.vtoEnabled != null ? !!payload.vtoEnabled : plan === "vto" || plan === "both";
-    const vitrinEnabled =
-      payload.vitrinEnabled != null
-        ? !!payload.vitrinEnabled
-        : plan === "vitrin" || plan === "both";
     session = {
       storeId: payload.storeId || "",
       name: payload.name || "",
-      plan,
+      plan: payload.plan || "",
       slug: payload.slug || "",
-      partnerStatus: payload.partnerStatus || "pending",
-      vtoEnabled,
-      vitrinEnabled,
       buyEnabled: !!payload.buyEnabled,
       whatsapp: payload.whatsapp || "",
       tagline: payload.tagline || "",
@@ -158,10 +112,6 @@
       website: payload.website || "",
       theme: payload.theme || {},
     };
-    if (payload.apiKey) {
-      rememberedApiKey = payload.apiKey;
-      sessionStorage.setItem(API_KEY_STORAGE, rememberedApiKey);
-    }
     sessionStorage.setItem(TOKEN_KEY, token);
     sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
   }
@@ -170,27 +120,8 @@
     token = "";
     session = null;
     productsCache = [];
-    rememberedApiKey = "";
     sessionStorage.removeItem(TOKEN_KEY);
     sessionStorage.removeItem(SESSION_KEY);
-    sessionStorage.removeItem(API_KEY_STORAGE);
-  }
-
-  function setAuthMode(mode) {
-    authMode = mode === "register" ? "register" : "login";
-    const register = authMode === "register";
-    if (els.loginForm) els.loginForm.hidden = register;
-    if (els.registerForm) els.registerForm.hidden = !register;
-    if (els.tabLogin) els.tabLogin.classList.toggle("is-active", !register);
-    if (els.tabRegister) els.tabRegister.classList.toggle("is-active", register);
-    if (els.authTitle) els.authTitle.textContent = register ? "Vitrinə qoşul" : "Partnyor girişi";
-    if (els.authLead) {
-      els.authLead.textContent = register
-        ? "Qeydiyyatdan sonra satıcı paneli açılır."
-        : "Mağaza ID və parolla daxil olun.";
-    }
-    if (els.loginHint) els.loginHint.hidden = register;
-    if (els.loginError) els.loginError.textContent = "";
   }
 
   function showToast(message) {
@@ -320,80 +251,19 @@
       els.sidebarAvatar.appendChild(img);
     }
 
-    const vitrinOn = !!(sess && sess.vitrinEnabled);
-    const vtoOn = !!(sess && sess.vtoEnabled);
-    if (els.navVto) els.navVto.hidden = !vtoOn;
-    if (els.navVitrin) els.navVitrin.hidden = !vitrinOn;
-
-    if (vitrinOn && sess && sess.slug) {
+    if (sess && sess.plan === "vitrin" && sess.slug) {
       els.vitrinReturnLink.href = `/s/${encodeURIComponent(sess.slug)}`;
     } else {
       els.vitrinReturnLink.href = "/";
     }
   }
 
-  function renderStatusBanner(sess) {
-    if (!els.partnerStatusBanner) return;
-    const status = (sess && sess.partnerStatus) || "";
-    if (status === "pending") {
-      els.partnerStatusBanner.hidden = false;
-      els.partnerStatusBanner.className = "status-banner is-pending";
-      els.partnerStatusBanner.textContent =
-        "Partnyor hesabınız admin təsdiqi gözləyir. Paneldən hazırlana bilərsiniz; ictimai vitrin təsdiqdən sonra açılır.";
-    } else if (status === "rejected") {
-      els.partnerStatusBanner.hidden = false;
-      els.partnerStatusBanner.className = "status-banner is-rejected";
-      els.partnerStatusBanner.textContent =
-        "Partnyor müraciəti rədd edilib. Dəstək üçün adminə müraciət edin.";
-    } else {
-      els.partnerStatusBanner.hidden = true;
-      els.partnerStatusBanner.textContent = "";
-    }
-  }
-
-  function syncServiceToggles(sess, exceptEl) {
-    const vtoOn = !!(sess && sess.vtoEnabled);
-    const vitrinOn = !!(sess && sess.vitrinEnabled);
-    [els.dashVtoToggle, els.acctVtoToggle].forEach((el) => {
-      if (el && el !== exceptEl) el.checked = vtoOn;
-    });
-    [els.dashVitrinToggle, els.acctVitrinToggle].forEach((el) => {
-      if (el && el !== exceptEl) el.checked = vitrinOn;
-    });
-  }
-
-  function renderIntegration(sess) {
-    const storeId = (sess && sess.storeId) || "STORE_ID";
-    const snippet = `<script src="${location.origin}/sdk/eynek-vto.js" data-store="${storeId}" async><\\/script>
-<button data-eynek-vto="SKU" data-eynek-hide-missing>Üzündə yoxla</button>`;
-    if (els.embedSnippet) els.embedSnippet.textContent = snippet.replace("<\\/script>", "</script>");
-    if (els.apiKeyRow && els.apiKeyInput) {
-      if (rememberedApiKey) {
-        els.apiKeyRow.hidden = false;
-        els.apiKeyInput.value = rememberedApiKey;
-        if (els.apiKeyNote) {
-          els.apiKeyNote.textContent =
-            "Bu açar yalnız bu brauzer sessiyasında saxlanır. Təhlükəsiz yerdə saxlayın — yenidən göstərilmir.";
-        }
-      } else {
-        els.apiKeyRow.hidden = true;
-        els.apiKeyInput.value = "";
-        if (els.apiKeyNote) {
-          els.apiKeyNote.textContent =
-            "Açar yalnız qeydiyyat anında bir dəfə göstərilir. İtirsəniz admin paneldən yeni açar verə bilər.";
-        }
-      }
-    }
-  }
-
   function renderVitrinLink(sess) {
-    const vitrinOn = !!(sess && sess.vitrinEnabled);
-    if (vitrinOn && sess.slug) {
+    const plan = (sess && sess.plan) || "";
+    if (plan === "vitrin" && sess.slug) {
       const href = absoluteUrl(`/s/${encodeURIComponent(sess.slug)}`);
-      const approved = (sess.partnerStatus || "") === "approved";
-      els.vitrinLinkNote.textContent = approved
-        ? "Bu link müştərilərə göndərilir. Dizaynlı vitrin səhifəsi açıqdır — yalnız təsdiqlənmiş məhsullar görünür. Alış sizin kanalınızdadır."
-        : "Vitrin linki hazırdır, amma ictimai səhifə admin təsdiqindən sonra açılacaq.";
+      els.vitrinLinkNote.textContent =
+        "Bu link müştərilərə göndərilir. Dizaynlı vitrin səhifəsi açıqdır — yalnız təsdiqlənmiş məhsullar görünür.";
       els.vitrinLinkInput.value = href;
       els.openVitrinBtn.href = href;
       els.vitrinLinkRow.hidden = false;
@@ -403,7 +273,7 @@
     }
 
     els.vitrinLinkNote.textContent =
-      "Virtual Vitrin sönülüdür. Aktiv etmək üçün yuxarıdakı xidmət açarını yandırın və ya Hesab bölməsinə keçin.";
+      "Planınız VTO-dur: dizaynlı mağaza yoxdur. Təsdiqlənmiş məhsulların sınama linkləri və QR-ları «Məhsullar» bölməsindədir.";
     els.vitrinLinkInput.value = "";
     els.vitrinLinkRow.hidden = true;
   }
@@ -455,8 +325,6 @@
     els.websiteInput.value = sess.website || "";
     renderLogoPreview(sess.logoUrl, sess.name);
     els.settingsError.textContent = "";
-    if (els.servicesError) els.servicesError.textContent = "";
-    syncServiceToggles(sess);
 
     const theme = sess.theme || {};
     setSkin(theme.skin || "minimal");
@@ -481,47 +349,8 @@
 
   function renderHeader(sess) {
     renderSidebar(sess);
-    renderStatusBanner(sess);
     renderVitrinLink(sess);
     renderSettings(sess);
-    renderIntegration(sess);
-  }
-
-  async function savePlanFromToggles(sourceEl) {
-    if (!session || savingPlan) return;
-    let nextVto = !!(session.vtoEnabled);
-    let nextVitrin = !!(session.vitrinEnabled);
-    if (sourceEl === els.dashVtoToggle || sourceEl === els.dashVitrinToggle) {
-      nextVto = !!els.dashVtoToggle.checked;
-      nextVitrin = !!els.dashVitrinToggle.checked;
-    } else if (sourceEl === els.acctVtoToggle || sourceEl === els.acctVitrinToggle) {
-      nextVto = !!els.acctVtoToggle.checked;
-      nextVitrin = !!els.acctVitrinToggle.checked;
-    }
-
-    const plan = planFromToggles(nextVto, nextVitrin);
-    if (!plan) {
-      if (els.servicesError) els.servicesError.textContent = "Ən azı bir xidmət aktiv olmalıdır.";
-      if (els.settingsError) els.settingsError.textContent = "Ən azı bir xidmət aktiv olmalıdır.";
-      syncServiceToggles(session, null);
-      return;
-    }
-    savingPlan = true;
-    if (els.servicesError) els.servicesError.textContent = "";
-    try {
-      const me = await api("/v1/partners/me", {
-        method: "PATCH",
-        body: JSON.stringify({ plan }),
-      });
-      saveAuth({ token, ...me });
-      renderHeader(session);
-      showToast("Xidmətlər yeniləndi");
-    } catch (err) {
-      if (els.servicesError) els.servicesError.textContent = err.message || "Saxlanılmadı.";
-      syncServiceToggles(session, null);
-    } finally {
-      savingPlan = false;
-    }
   }
 
   function makeQrImg(text) {
@@ -932,14 +761,6 @@
       });
   });
 
-  function enterApp(data) {
-    saveAuth(data);
-    setLoggedIn(true);
-    setView("overview");
-    renderHeader(session);
-    return loadProducts();
-  }
-
   els.loginForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     els.loginError.textContent = "";
@@ -952,63 +773,18 @@
           password: els.password.value,
         }),
       });
+      saveAuth(data);
       els.password.value = "";
-      await enterApp(data);
+      setLoggedIn(true);
+      setView("overview");
+      renderHeader(session);
+      await loadProducts();
     } catch (err) {
       els.loginError.textContent = err.message || "Giriş alınmadı.";
     } finally {
       els.loginBtn.disabled = false;
     }
   });
-
-  if (els.registerForm) {
-    els.registerForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      els.loginError.textContent = "";
-      els.registerBtn.disabled = true;
-      const planEl = els.registerForm.querySelector('input[name="regPlan"]:checked');
-      try {
-        const data = await api("/v1/partners/register", {
-          method: "POST",
-          body: JSON.stringify({
-            storeId: els.regStoreId.value.trim().toLowerCase(),
-            password: els.regPassword.value,
-            name: els.regName.value.trim(),
-            plan: (planEl && planEl.value) || "both",
-          }),
-        });
-        els.regPassword.value = "";
-        await enterApp(data);
-        if (data.apiKey) {
-          setView("integration");
-          showToast("API açarını saxlayın — bir dəfə göstərilir");
-        }
-      } catch (err) {
-        els.loginError.textContent = err.message || "Qeydiyyat alınmadı.";
-      } finally {
-        els.registerBtn.disabled = false;
-      }
-    });
-  }
-
-  if (els.tabLogin) els.tabLogin.addEventListener("click", () => setAuthMode("login"));
-  if (els.tabRegister) els.tabRegister.addEventListener("click", () => setAuthMode("register"));
-
-  [els.dashVtoToggle, els.dashVitrinToggle, els.acctVtoToggle, els.acctVitrinToggle].forEach((el) => {
-    if (!el) return;
-    el.addEventListener("change", () => savePlanFromToggles(el));
-  });
-
-  if (els.copyEmbedBtn) {
-    els.copyEmbedBtn.addEventListener("click", () => {
-      copyText(els.embedSnippet ? els.embedSnippet.textContent : "", "Snippet kopyalandı");
-    });
-  }
-  if (els.copyApiKeyBtn) {
-    els.copyApiKeyBtn.addEventListener("click", () => {
-      copyText(els.apiKeyInput ? els.apiKeyInput.value : "", "API açarı kopyalandı");
-    });
-  }
 
   els.logoutBtn.addEventListener("click", () => {
     clearAuth();
@@ -1017,25 +793,16 @@
     els.loginError.textContent = "";
     els.uploadError.textContent = "";
     setLoggedIn(false);
-    setAuthMode("login");
     els.storeId.focus();
   });
 
   els.saveSettingsBtn.addEventListener("click", async () => {
     els.settingsError.textContent = "";
     els.saveSettingsBtn.disabled = true;
-    const plan = planFromToggles(!!els.acctVtoToggle.checked, !!els.acctVitrinToggle.checked);
-    if (!plan) {
-      els.settingsError.textContent = "Ən azı bir xidmət aktiv olmalıdır.";
-      els.saveSettingsBtn.disabled = false;
-      syncServiceToggles(session, null);
-      return;
-    }
     try {
       const me = await api("/v1/partners/me", {
         method: "PATCH",
         body: JSON.stringify({
-          plan,
           buyEnabled: !!els.buyEnabledToggle.checked,
           whatsapp: els.whatsappInput.value.trim(),
           name: els.storeNameInput.value.trim(),
@@ -1079,7 +846,7 @@
       els.photoPreviewRow.innerHTML = "";
       closeModal("productModal");
       showToast("Növbəyə göndərildi");
-      setView("vitrin");
+      setView("products");
       await loadProducts();
     } catch (err) {
       els.uploadError.textContent = err.message || "Göndərilmədi.";
@@ -1088,11 +855,5 @@
     }
   });
 
-  const params = new URLSearchParams(location.search);
-  if (params.get("mode") === "register" || params.get("register") === "1") {
-    setAuthMode("register");
-  } else {
-    setAuthMode("login");
-  }
   hydrateFromToken();
 })();
