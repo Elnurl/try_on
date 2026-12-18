@@ -30,10 +30,30 @@ class HttpError extends Error {
 async function api(path, options = {}) {
   const headers = { ...(options.headers || {}) };
   if (auth?.key) headers["X-API-Key"] = auth.key;
+  if (readGuest()) headers["X-Demo-Guest"] = "1";
   const res = await fetch(path, { ...options, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new HttpError(res.status, data.detail || `Xəta ${res.status}`);
   return data;
+}
+
+let demoStatus = null;
+
+function isDemoBlocked(err) {
+  return err instanceof HttpError && err.status === 403 && /demo limiti/i.test(err.message || "");
+}
+
+function showDemoBlock() {
+  endSession();
+  $("login").hidden = true;
+  $("guestGate").hidden = true;
+  if ($("rail")) $("rail").hidden = true;
+  if ($("idle")) $("idle").hidden = true;
+  if ($("demoLimit")) $("demoLimit").hidden = false;
+}
+
+function noteDemo(status) {
+  demoStatus = status && status.demo ? status : null;
 }
 
 let toastTimer = 0;
@@ -196,9 +216,12 @@ class IkawnSession {
     const requestKey = "mirror-" + crypto.randomUUID();
     const client = sdk.createMirrorClient({
       sessionProvider: async ({ capability, queue }) => {
+        const headers = { "Content-Type": "application/json", "Idempotency-Key": requestKey, "X-API-Key": auth.key };
+        if (readGuest()) headers["X-Demo-Guest"] = "1";
+        if (this.renew) headers["X-Demo-Renew"] = "1";
         const res = await fetch("/v1/mirror/ikawn/session", {
           method: "POST",
-          headers: { "Content-Type": "application/json", "Idempotency-Key": requestKey, "X-API-Key": auth.key },
+          headers,
           body: JSON.stringify({ capability, queue }),
           cache: "no-store",
         });
@@ -280,6 +303,7 @@ function onSessionEnd(s) {
       keepalive: true,
     }).catch(() => {});
   }
+  if (demoStatus?.blocked && !session) showDemoBlock();
 }
 
 function budgetLeft() {
@@ -301,13 +325,15 @@ function stopForBudget() {
   renderControls();
 }
 
-async function startSession(garment) {
+async function startSession(garment, opts = {}) {
+  if (demoStatus?.blocked && !opts.renew) throw new HttpError(403, "Demo limiti aşılıb.");
   if (!camTrack || camTrack.readyState !== "live") throw new Error("Kamera işləmir. Kameranı yoxlayın.");
   if (!provider) throw new HttpError(503, "Canlı sınama qoşulmayıb: serverdə provayder açarı yoxdur.");
   loading("Geyim hazırlanır…");
   let s;
   if (provider === "ikawn") {
     s = new IkawnSession(onSessionEnd);
+    s.renew = Boolean(opts.renew);
     connecting = s;
     try {
       await s.start(garment);
@@ -318,9 +344,11 @@ async function startSession(garment) {
       connecting = null;
     }
   } else {
+    const headers = { "Content-Type": "application/json" };
+    if (opts.renew) headers["X-Demo-Renew"] = "1";
     const info = await api("/v1/mirror/live", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({ garment: garment.id }),
     });
     s = new LiveSession(info, onSessionEnd);
@@ -338,10 +366,16 @@ async function startSession(garment) {
     return;
   }
   session = s;
+  if (demoStatus?.demo && !opts.renew) {
+    demoStatus.used = (demoStatus.used || 0) + 1;
+    demoStatus.left = Math.max(0, (demoStatus.limit || 7) - demoStatus.used);
+    demoStatus.blocked = demoStatus.used >= (demoStatus.limit || 7);
+  }
   renderControls();
 }
 
-async function tryOn(garment) {
+async function tryOn(garment, opts = {}) {
+  if (demoStatus?.blocked && !session && !opts.renew) { showDemoBlock(); return; }
   state.paused = false;
   renderControls();
   if (liveUnavailable) return;
@@ -358,10 +392,11 @@ async function tryOn(garment) {
     return;
   }
   endSession();
-  starting = startSession(garment)
+  starting = startSession(garment, opts)
     .catch((err) => {
       loading("");
       if (err instanceof CancelledStart) return;
+      if (isDemoBlocked(err)) { showDemoBlock(); return; }
       if (err instanceof HttpError && err.status === 503) liveUnavailable = err.message;
       toast(err.message, 6000);
     })
@@ -441,7 +476,7 @@ setInterval(() => {
   if (session && !starting && session.endsAt - now < RENEW_BEFORE_MS && state.selected) {
     const g = state.selected;
     endSession();
-    tryOn(g);
+    tryOn(g, { renew: true });
   }
 }, 1000);
 
@@ -1035,10 +1070,15 @@ function startQrScan() {
 }
 
 async function loadStore() {
+  const me = await api("/v1/me");
+  noteDemo(me.demo);
+  if (me.demo?.blocked) { showDemoBlock(); return; }
   const [data, config] = await Promise.all([
     api(`/v1/stores/${encodeURIComponent(auth.store)}/garments`),
     api("/v1/mirror/config"),
   ]);
+  noteDemo(config.demo);
+  if (config.demo?.blocked) { showDemoBlock(); return; }
   provider = config.provider;
   const sec = Number(config.live_budget_seconds);
   liveBudgetMs = Number.isFinite(sec) ? Math.max(15000, Math.min(120000, sec * 1000)) : DEFAULT_LIVE_BUDGET_MS;
@@ -1075,6 +1115,8 @@ async function login(store, key) {
   try {
     const me = await api("/v1/me");
     if (me.store !== store || me.seller !== null) throw new Error("Açar bu mağazaya aid deyil.");
+    noteDemo(me.demo);
+    if (me.demo?.blocked) throw new HttpError(403, "Demo limiti aşılıb.");
   } catch (err) {
     auth = prev;
     throw err;
@@ -1113,7 +1155,7 @@ function showLogin() {
   $("loginStore").value = params.get("store") || auth?.store || "";
   const guest = readGuest();
   if ($("loginGuestNote") && guest) {
-    $("loginGuestNote").textContent = `${guest.storeName} · ${guest.ownerName}`;
+    $("loginGuestNote").textContent = `${guest.storeName} · ${guest.ownerName} · Demo: 7 yoxlama`;
   }
 }
 
@@ -1153,6 +1195,7 @@ $("loginForm").onsubmit = async (event) => {
     $("login").hidden = true;
     await loadStore();
   } catch (err) {
+    if (isDemoBlocked(err)) { showDemoBlock(); return; }
     $("loginError").textContent = err.message;
   }
 };
@@ -1225,6 +1268,7 @@ window.addEventListener("pagehide", endSession);
   try {
     await loadStore();
   } catch (err) {
+    if (isDemoBlocked(err)) { showDemoBlock(); return; }
     if (err.status === 401 || err.status === 404) { showLogin(); return; }
     toast(err.message, 8000);
   }

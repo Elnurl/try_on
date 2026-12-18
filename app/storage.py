@@ -88,6 +88,94 @@ def get_store(store_id: str) -> dict | None:
     return {"id": store_id, "name": store.get("name", store_id)} if store else None
 
 
+DEMO_TRY_LIMIT = 7
+DEMO_COUNTERS = DATA / "demo-tryons.json"
+
+
+def mark_store_demo(store_id: str, limit: int = DEMO_TRY_LIMIT) -> None:
+    with _lock:
+        stores = _read_stores()
+        store = stores.get(store_id)
+        if not store:
+            raise KeyError(store_id)
+        store["demoAccount"] = True
+        store["demoTryLimit"] = int(limit)
+        stores[store_id] = store
+        _write_stores(stores)
+
+
+def store_demo_limit(store_id: str) -> int | None:
+    store = _read_stores().get(store_id) or {}
+    if store.get("demoAccount") or store_id == "demo-geyim":
+        try:
+            return max(1, int(store.get("demoTryLimit") or DEMO_TRY_LIMIT))
+        except (TypeError, ValueError):
+            return DEMO_TRY_LIMIT
+    return None
+
+
+def _read_demo_counters() -> dict:
+    if not DEMO_COUNTERS.exists():
+        return {}
+    try:
+        raw = json.loads(DEMO_COUNTERS.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def demo_try_count(store_id: str) -> int:
+    try:
+        return max(0, int(_read_demo_counters().get(store_id) or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def demo_try_status(store_id: str) -> dict:
+    limit = store_demo_limit(store_id)
+    used = demo_try_count(store_id) if limit else 0
+    blocked = bool(limit is not None and used >= limit)
+    return {
+        "demo": limit is not None,
+        "limit": limit,
+        "used": used,
+        "left": None if limit is None else max(0, limit - used),
+        "blocked": blocked,
+    }
+
+
+def consume_demo_try(store_id: str) -> dict:
+    limit = store_demo_limit(store_id)
+    if limit is None:
+        return demo_try_status(store_id)
+    with _lock:
+        counts = _read_demo_counters()
+        used = max(0, int(counts.get(store_id) or 0))
+        if used >= limit:
+            raise PermissionError("Demo limiti aşılıb.")
+        counts[store_id] = used + 1
+        DEMO_COUNTERS.parent.mkdir(parents=True, exist_ok=True)
+        tmp = DEMO_COUNTERS.with_suffix(".tmp")
+        tmp.write_text(json.dumps(counts, indent=2), encoding="utf-8")
+        tmp.replace(DEMO_COUNTERS)
+    return demo_try_status(store_id)
+
+
+def refund_demo_try(store_id: str) -> None:
+    if store_demo_limit(store_id) is None:
+        return
+    with _lock:
+        counts = _read_demo_counters()
+        used = max(0, int(counts.get(store_id) or 0))
+        if used <= 0:
+            return
+        counts[store_id] = used - 1
+        DEMO_COUNTERS.parent.mkdir(parents=True, exist_ok=True)
+        tmp = DEMO_COUNTERS.with_suffix(".tmp")
+        tmp.write_text(json.dumps(counts, indent=2), encoding="utf-8")
+        tmp.replace(DEMO_COUNTERS)
+
+
 def live_budget_seconds(store_id: str) -> int:
     """Per-store live try-on cap (iKawn billing); default from LIVE_BUDGET_SECONDS env."""
     try:

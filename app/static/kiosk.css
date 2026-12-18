@@ -122,6 +122,8 @@ button { font: inherit; cursor: pointer; }
   background: rgba(20,18,15,.9); color: #fff; z-index: 7; text-align: center; }
 
 .overlay { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.6); z-index: 10; }
+#demoLimit { background: #000; z-index: 20; }
+#demoLimit .sheet { text-align: center; }
 .sheet { width: min(440px, 92vw); background: var(--panel); border-radius: 20px; padding: 26px; display: grid; gap: 12px; }
 .sheet h2 { margin: 0; }
 .sheet label { display: grid; gap: 6px; font-size: 14px; color: var(--muted); }

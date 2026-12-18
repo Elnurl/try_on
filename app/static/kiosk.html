@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
   <title>Vitrin</title>
   <link rel="icon" href="/static/favicon.png?v=4" type="image/png" />
-  <link rel="stylesheet" href="/static/kiosk.css?v=4" />
+  <link rel="stylesheet" href="/static/kiosk.css?v=6" />
   <script src="https://download.agora.io/sdk/release/AgoraRTC_N.js" defer></script>
   <script src="/static/vendor/qr/jsQR.js" defer></script>
   <script src="/static/vendor/qr/qrcode.js" defer></script>
-  <script src="/static/kiosk.js?v=4" defer></script>
+  <script src="/static/kiosk.js?v=6" defer></script>
 </head>
 <body>
   <main class="stage" id="stage">
@@ -98,10 +98,17 @@
     </form>
   </div>
 
+  <div class="overlay" id="demoLimit" hidden>
+    <div class="sheet">
+      <h2>Demo limiti aşılıb</h2>
+      <p class="muted">Bu demo hesabda 7 yoxlama bitib. Giriş bağlandı.</p>
+    </div>
+  </div>
+
   <div class="overlay" id="login" hidden>
     <form class="sheet" id="loginForm">
       <h2>Mağazaya giriş</h2>
-      <p class="muted" id="loginGuestNote">Bu ekran bir dəfə mağaza hesabına bağlanır.</p>
+      <p class="muted" id="loginGuestNote">Demo hesab: 7 yoxlama. Bu ekran bir dəfə mağaza hesabına bağlanır.</p>
       <label>Mağaza ID<input id="loginStore" autocomplete="off" required /></label>
       <label>API açarı<input id="loginKey" type="password" autocomplete="off" required /></label>
       <p class="error" id="loginError"></p>

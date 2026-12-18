@@ -57,9 +57,13 @@ from app.storage import (  # noqa: E402
     create_store,
     delete_product,
     ensure_store,
+    consume_demo_try,
+    demo_try_status,
     get_product,
     get_store,
     issue_upload_token,
+    mark_store_demo,
+    refund_demo_try,
     list_products,
     list_stores,
     live_budget_seconds,
@@ -150,6 +154,7 @@ def seed_demo_geyim() -> None:
     from PIL import Image, ImageDraw
 
     ensure_store("demo-geyim", "Demo Geyim")
+    mark_store_demo("demo-geyim")
     if list_garments("demo-geyim"):
         return
     samples = [
@@ -345,9 +350,66 @@ def public_product(store: str, sku: str, request: Request):
 Caller = Annotated[dict, Depends(caller)]
 
 
+def _demo_block(store_id: str) -> None:
+    status = demo_try_status(store_id)
+    if status.get("blocked"):
+        raise HTTPException(status_code=403, detail="Demo limiti aşılıb.")
+
+
+_demo_try_keys: dict[str, float] = {}
+_demo_try_lock = threading.Lock()
+
+
+def _demo_begin_try(store_id: str, request: Request) -> bool:
+    """Return True if this start consumed a demo try-on."""
+    renew = (request.headers.get("x-demo-renew") or "").strip() == "1"
+    status = demo_try_status(store_id)
+    if not status.get("demo"):
+        return False
+    idem = (request.headers.get("idempotency-key") or "").strip()[:80]
+    cache_key = f"{store_id}:{idem}" if idem else ""
+    now = time.time()
+    if cache_key:
+        with _demo_try_lock:
+            for key, stamp in list(_demo_try_keys.items()):
+                if now - stamp > 180:
+                    _demo_try_keys.pop(key, None)
+            if cache_key in _demo_try_keys:
+                used = int(status.get("used") or 0)
+                limit = int(status.get("limit") or 0)
+                if used > limit:
+                    raise HTTPException(status_code=403, detail="Demo limiti aşılıb.")
+                return False
+    if renew:
+        used = int(status.get("used") or 0)
+        limit = int(status.get("limit") or 0)
+        if used < 1 or used > limit:
+            raise HTTPException(status_code=403, detail="Demo limiti aşılıb.")
+        return False
+    try:
+        consume_demo_try(store_id)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail="Demo limiti aşılıb.") from exc
+    if cache_key:
+        with _demo_try_lock:
+            _demo_try_keys[cache_key] = now
+    return True
+
+
 @app.get("/v1/me")
-def me(who: Caller):
-    return {**who, "name": (get_store(who["store"]) or {}).get("name")}
+def me(who: Caller, request: Request):
+    if who["seller"] is None and request.headers.get("x-demo-guest"):
+        try:
+            mark_store_demo(who["store"])
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Mağaza tapılmadı.") from None
+    _demo_block(who["store"])
+    status = demo_try_status(who["store"])
+    return {
+        **who,
+        "name": (get_store(who["store"]) or {}).get("name"),
+        "demo": status,
+    }
 
 
 async def _read_upload(file: UploadFile | None, label: str, limit: int = MAX_UPLOAD) -> bytes | None:
@@ -615,6 +677,7 @@ async def public_demo_garment_upload(
     store = (store or "").strip().lower()
     if not valid_store_id(store) or not get_store(store):
         raise HTTPException(status_code=404, detail="Mağaza tapılmadı.")
+    _demo_block(store)
     if not _allow_demo_upload(_client_ip(request)):
         raise HTTPException(status_code=429, detail="Çox yükləmə oldu. Bir az sonra yenidən cəhd edin.")
     data = await _read_upload(image, "Şəkil")
@@ -696,14 +759,17 @@ class LiveRequest(BaseModel):
 
 @app.post("/v1/mirror/live")
 @app.post("/v1/kiosk/live")
-async def kiosk_live(body: LiveRequest, who: Caller):
+async def kiosk_live(body: LiveRequest, request: Request, who: Caller):
     m = get_garment(who["store"], body.garment) if valid_garment_id(body.garment) else None
     if not m:
         raise HTTPException(status_code=404, detail="Geyim tapılmadı.")
+    consumed = _demo_begin_try(who["store"], request)
     reference = (garment_dir(who["store"], body.garment) / "image.jpg").read_bytes()
     try:
         return await run_in_threadpool(create_live, reference)
     except AnywearError as exc:
+        if consumed:
+            refund_demo_try(who["store"])
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
 
 
@@ -717,9 +783,11 @@ def mirror_provider() -> str:
 
 @app.get("/v1/mirror/config")
 def mirror_config(who: Caller):
+    _demo_block(who["store"])
     return {
         "provider": mirror_provider(),
         "live_budget_seconds": live_budget_seconds(who["store"]),
+        "demo": demo_try_status(who["store"]),
     }
 
 
@@ -732,11 +800,16 @@ class IkawnSessionRequest(BaseModel):
 async def mirror_ikawn_session(body: IkawnSessionRequest, request: Request, who: Caller):
     if body.capability != "tryon":
         raise HTTPException(status_code=400, detail="Yalnız tryon dəstəklənir.")
+    consumed = _demo_begin_try(who["store"], request)
     key = request.headers.get("Idempotency-Key", "")
     try:
         status, data = await run_in_threadpool(ikawn.create_session, key, body.queue)
     except ikawn.IkawnError as exc:
+        if consumed:
+            refund_demo_try(who["store"])
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    if consumed and status >= 400:
+        refund_demo_try(who["store"])
     return JSONResponse(data, status_code=status, headers={"Cache-Control": "no-store"})
 
 
@@ -786,6 +859,7 @@ def mirror_pair_create(who: Caller, request: Request):
     """Display creates a short-lived QR token for phone remote control."""
     if who["seller"] is not None:
         raise HTTPException(status_code=403, detail="Yalnız mağaza açarı ilə.")
+    _demo_block(who["store"])
     p = mirror_pair.create_pair(who["store"])
     public = base_url(request)
     remote_url = f"{public}/remote?store={p.store}&pair={p.token}"
@@ -836,6 +910,7 @@ class PairOrderRequest(BaseModel):
 @app.post("/v1/mirror/pair/{token}/select")
 def mirror_pair_select(token: str, body: PairSelectRequest):
     p = _pair_or_404(token)
+    _demo_block(p.store)
     if not valid_garment_id(body.garment) or not get_garment(p.store, body.garment):
         raise HTTPException(status_code=404, detail="Geyim tapılmadı.")
     if body.size:
