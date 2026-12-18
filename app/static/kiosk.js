@@ -2,6 +2,7 @@
 
 const $ = (id) => document.getElementById(id);
 const AUTH_KEY = "kiosk.auth";
+const GUEST_KEY = "kiosk.guest";
 const IDLE_MS = 20000;
 const RENEW_BEFORE_MS = 4000;
 const DEFAULT_LIVE_BUDGET_MS = 30000;
@@ -1081,14 +1082,72 @@ async function login(store, key) {
   localStorage.setItem(AUTH_KEY, JSON.stringify(auth));
 }
 
+function readGuest() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(GUEST_KEY) || "null");
+    const storeName = String(raw?.storeName || "").trim();
+    const ownerName = String(raw?.ownerName || "").trim();
+    if (!storeName || !ownerName) return null;
+    return { storeName, ownerName };
+  } catch {
+    return null;
+  }
+}
+
+function showGuestGate() {
+  $("login").hidden = true;
+  $("guestGate").hidden = false;
+  const guest = readGuest();
+  $("guestStoreName").value = guest?.storeName || "";
+  $("guestOwnerName").value = guest?.ownerName || "";
+  $("guestError").textContent = "";
+}
+
 function showLogin() {
+  if (!readGuest()) {
+    showGuestGate();
+    return;
+  }
+  $("guestGate").hidden = true;
   $("login").hidden = false;
   $("loginStore").value = params.get("store") || auth?.store || "";
+  const guest = readGuest();
+  if ($("loginGuestNote") && guest) {
+    $("loginGuestNote").textContent = `${guest.storeName} · ${guest.ownerName}`;
+  }
 }
+
+$("guestForm").onsubmit = async (event) => {
+  event.preventDefault();
+  const storeName = $("guestStoreName").value.trim();
+  const ownerName = $("guestOwnerName").value.trim();
+  if (storeName.length < 2 || ownerName.length < 2) {
+    $("guestError").textContent = "Mağaza adı və sahibkarın adı mütləqdir.";
+    return;
+  }
+  $("guestError").textContent = "";
+  try {
+    await api("/v1/mirror/guest", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ storeName, ownerName }),
+    });
+  } catch (err) {
+    $("guestError").textContent = err.message || "Qeyd alınmadı.";
+    return;
+  }
+  localStorage.setItem(GUEST_KEY, JSON.stringify({ storeName, ownerName }));
+  $("guestGate").hidden = true;
+  showLogin();
+};
 
 $("loginForm").onsubmit = async (event) => {
   event.preventDefault();
   $("loginError").textContent = "";
+  if (!readGuest()) {
+    showGuestGate();
+    return;
+  }
   try {
     await login($("loginStore").value.trim().toLowerCase(), $("loginKey").value.trim());
     $("login").hidden = true;
@@ -1104,6 +1163,7 @@ $("brand").onclick = () => {
   brandTaps = [...brandTaps.filter((t) => now - t < 1500), now];
   if (brandTaps.length >= 5 && confirm("Bu ekranı mağaza hesabından çıxarmaq?")) {
     localStorage.removeItem(AUTH_KEY);
+    localStorage.removeItem(GUEST_KEY);
     location.reload();
   }
 };
@@ -1159,6 +1219,7 @@ window.addEventListener("pagehide", endSession);
 
 (async () => {
   startCamera();
+  if (!readGuest()) { showGuestGate(); return; }
   const wanted = params.get("store");
   if (!auth || (wanted && wanted !== auth.store)) { showLogin(); return; }
   try {

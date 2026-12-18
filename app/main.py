@@ -27,7 +27,7 @@ from app.anywear import AnywearError, create_live  # noqa: E402
 from app.auth import caller, require_admin  # noqa: E402
 from app import anywear, ikawn  # noqa: E402
 from app.partners import router as partners_router, seed_partner_demo  # noqa: E402
-from app.analytics import log_tryon, store_analytics  # noqa: E402
+from app.analytics import log_demo_guest, log_tryon, store_analytics  # noqa: E402
 from app import pair as mirror_pair  # noqa: E402
 from app.orders import create_order, get_order, mark_paid, public_order, valid_order_id  # noqa: E402
 from app.garments import (  # noqa: E402
@@ -757,6 +757,21 @@ def mirror_usage(body: TryonUsageRequest, who: Caller):
         status="ended",
     )
     return {"ok": True, "id": event["id"]}
+
+
+class DemoGuestRequest(BaseModel):
+    storeName: str
+    ownerName: str
+
+
+@app.post("/v1/mirror/guest")
+def mirror_guest(body: DemoGuestRequest):
+    store_name = (body.storeName or "").strip()[:80]
+    owner_name = (body.ownerName or "").strip()[:80]
+    if len(store_name) < 2 or len(owner_name) < 2:
+        raise HTTPException(status_code=400, detail="Mağaza adı və sahibkarın adı mütləqdir.")
+    row = log_demo_guest(store_name, owner_name)
+    return {"ok": True, "id": row["id"]}
 
 
 def _pair_or_404(token: str):

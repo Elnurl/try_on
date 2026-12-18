@@ -13,6 +13,7 @@ from app.storage import DATA, _lock, list_stores
 
 EVENTS = DATA / "usage"
 EVENTS.mkdir(parents=True, exist_ok=True)
+GUESTS = DATA / "demo-guests.jsonl"
 
 # Landing Standart estimate (admin analytics).
 STANDARD_SUB_AZN = 249.0
@@ -124,3 +125,17 @@ def store_analytics(year: int | None = None, month: int | None = None) -> dict:
             "billTotal": round(sum(r["billTotal"] for r in rows), 2),
         },
     }
+
+
+def log_demo_guest(store_name: str, owner_name: str) -> dict:
+    row = {
+        "id": secrets.token_hex(6),
+        "storeName": store_name,
+        "ownerName": owner_name,
+        "createdAt": int(time.time()),
+    }
+    with _lock:
+        GUESTS.parent.mkdir(parents=True, exist_ok=True)
+        with GUESTS.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+    return row
