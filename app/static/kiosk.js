@@ -912,7 +912,16 @@ async function pollRemotePair() {
       return;
     }
     if (st.garment_id) {
-      const g = state.garments.find((x) => x.id === st.garment_id);
+      let g = state.garments.find((x) => x.id === st.garment_id);
+      if (!g) {
+        try {
+          const data = await api(`/v1/stores/${encodeURIComponent(auth.store)}/garments`);
+          state.garments = data.garments || [];
+          renderCategories();
+          renderGrid();
+          g = state.garments.find((x) => x.id === st.garment_id);
+        } catch { /* keep previous catalog */ }
+      }
       if (!g) { toast("Telefondan gələn paltar tapılmadı."); return; }
       const sameGarment = state.selected?.id === g.id;
       const sameSize = !st.size || state.size === st.size;

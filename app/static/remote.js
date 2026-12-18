@@ -9,6 +9,14 @@
     status: document.getElementById("status"),
     timer: document.getElementById("timer"),
     hint: document.getElementById("hint"),
+    demoAdd: document.getElementById("demoAdd"),
+    demoAddForm: document.getElementById("demoAddForm"),
+    demoImage: document.getElementById("demoImage"),
+    demoPhotoLabel: document.getElementById("demoPhotoLabel"),
+    demoPreview: document.getElementById("demoPreview"),
+    demoName: document.getElementById("demoName"),
+    demoAddBtn: document.getElementById("demoAddBtn"),
+    demoError: document.getElementById("demoError"),
     picksSection: document.getElementById("picksSection"),
     picksList: document.getElementById("picksList"),
     picksEmpty: document.getElementById("picksEmpty"),
@@ -239,10 +247,79 @@
     }
   }
 
+  function isDemoStore() {
+    return (storeId || "").trim().toLowerCase() === "demo-geyim";
+  }
+
+  function syncDemoAdd() {
+    if (!els.demoAdd) return;
+    els.demoAdd.hidden = !isDemoStore();
+  }
+
   function render() {
+    syncDemoAdd();
     renderCategories();
     renderCards();
     renderPicks();
+  }
+
+  if (els.demoImage) {
+    els.demoImage.addEventListener("change", () => {
+      const file = els.demoImage.files && els.demoImage.files[0];
+      if (!file) {
+        els.demoPreview.hidden = true;
+        els.demoPreview.removeAttribute("src");
+        els.demoPhotoLabel.textContent = "Qalereyadan şəkil seç";
+        return;
+      }
+      els.demoPhotoLabel.textContent = file.name || "Şəkil seçildi";
+      els.demoPreview.src = URL.createObjectURL(file);
+      els.demoPreview.hidden = false;
+    });
+  }
+
+  if (els.demoAddForm) {
+    els.demoAddForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!isDemoStore()) return;
+      const file = els.demoImage.files && els.demoImage.files[0];
+      els.demoError.hidden = true;
+      if (!file) {
+        els.demoError.textContent = "Qalereyadan geyim şəkli seçin.";
+        els.demoError.hidden = false;
+        return;
+      }
+      els.demoAddBtn.disabled = true;
+      els.demoAddBtn.textContent = "Sistemə düşür…";
+      try {
+        const fd = new FormData();
+        fd.append("image", file);
+        fd.append("name", (els.demoName.value || "").trim());
+        const garment = await api(`/v1/public/stores/${encodeURIComponent(storeId)}/demo-garments`, {
+          method: "POST",
+          body: fd,
+        });
+        await loadCatalogForStore(storeId);
+        addPick(garment);
+        render();
+        els.demoAddForm.reset();
+        els.demoPreview.hidden = true;
+        els.demoPhotoLabel.textContent = "Qalereyadan şəkil seç";
+        toast(`${garment.name} sistemə düşdü`);
+        if (paired) {
+          await pushToMirror(garment);
+        } else {
+          els.hint.textContent = "Geyimin hazırdır. Güzgüdəki QR-ı oxut — üzərində görəcəksən.";
+          setStatus("Güzgü QR gözlənilir", true);
+        }
+      } catch (e) {
+        els.demoError.textContent = e.message || "Yüklənmədi";
+        els.demoError.hidden = false;
+      } finally {
+        els.demoAddBtn.disabled = false;
+        els.demoAddBtn.textContent = "Sistemə əlavə et";
+      }
+    });
   }
 
   async function pushToMirror(g) {
@@ -450,6 +527,7 @@
       els.hint.textContent = "Paltarın QR-ını və ya güzgüdəki QR-ı oxut.";
       return;
     }
+    syncDemoAdd();
     try {
       await loadCatalogForStore(storeId);
       if (addId) {
@@ -481,6 +559,7 @@
       const data = await api(`/v1/mirror/pair/${encodeURIComponent(token)}`);
       paired = true;
       storeId = data.store || storeId;
+      syncDemoAdd();
       catalog = Array.isArray(data.garments) ? data.garments : [];
       els.storeName.textContent = data.store_name || storeId || "Mağaza";
       setStatus("Güzgü qoşulub", true);

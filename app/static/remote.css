@@ -22,6 +22,29 @@ button { font: inherit; cursor: pointer; }
 }
 .hint { margin: 0 16px 12px; color: #6f675d; font-size: 14px; }
 
+.demo-add {
+  margin: 0 16px 14px; padding: 14px; border-radius: 16px; background: #fff;
+  box-shadow: 0 1px 0 rgba(0,0,0,.04); display: grid; gap: 10px;
+}
+.demo-add h2 { margin: 0; font-size: 16px; }
+.demo-add p { margin: 0; color: #6f675d; font-size: 13px; }
+.demo-add form { display: grid; gap: 10px; }
+.demo-photo {
+  display: grid; place-items: center; min-height: 52px; padding: 12px;
+  border: 1px dashed #cfc6b8; border-radius: 12px; background: #faf8f5;
+  font-weight: 700; font-size: 14px; cursor: pointer;
+}
+.demo-photo input { display: none; }
+.demo-preview {
+  width: 100%; max-height: 220px; object-fit: contain; border-radius: 12px; background: #f4f1ec;
+}
+.demo-name { display: grid; gap: 6px; font-size: 13px; font-weight: 600; color: #6f675d; }
+.demo-name input {
+  min-height: 42px; border: 1px solid #e0d9ce; border-radius: 10px; padding: 0 12px;
+  font: inherit; color: #1d1a16; background: #fff;
+}
+.demo-error { margin: 0; color: #a12622; font-size: 13px; }
+
 .picks { margin: 0 16px 14px; padding: 12px; border-radius: 16px; background: #fff; box-shadow: 0 1px 0 rgba(0,0,0,.04); }
 .picks-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .picks-head h2 { margin: 0; font-size: 16px; }

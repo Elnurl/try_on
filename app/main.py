@@ -7,6 +7,7 @@ import mimetypes
 import os
 import re
 import threading
+import time
 from io import BytesIO
 from pathlib import Path
 from typing import Annotated
@@ -511,6 +512,7 @@ def public_garment(m: dict, base: str) -> dict:
         "sizes": m.get("sizes", []),
         "image": f"{root}/image.jpg?v={v}",
         "thumb": f"{root}/thumb.jpg?v={v}",
+        "demoGuest": bool(m.get("demoGuest")),
     }
 
 
@@ -531,6 +533,79 @@ def public_garments(store: str, request: Request):
         raise HTTPException(status_code=404, detail="Mağaza tapılmadı.")
     base = base_url(request)
     return {"store": store, "name": info["name"], "garments": [public_garment(m, base) for m in list_garments(store)]}
+
+
+DEMO_UPLOAD_STORE = "demo-geyim"
+DEMO_GUEST_CAP = 40
+DEMO_UPLOAD_WINDOW_SEC = 600
+DEMO_UPLOAD_MAX_PER_IP = 12
+_demo_upload_hits: dict[str, list[float]] = {}
+
+
+def _client_ip(request: Request) -> str:
+    forwarded = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    if forwarded:
+        return forwarded[:80]
+    return (request.client.host if request.client else "unknown")[:80]
+
+
+def _allow_demo_upload(ip: str) -> bool:
+    now = time.time()
+    hits = [t for t in _demo_upload_hits.get(ip, []) if now - t < DEMO_UPLOAD_WINDOW_SEC]
+    if len(hits) >= DEMO_UPLOAD_MAX_PER_IP:
+        _demo_upload_hits[ip] = hits
+        return False
+    hits.append(now)
+    _demo_upload_hits[ip] = hits
+    return True
+
+
+def _trim_demo_guests(store: str) -> None:
+    guests = [m for m in list_garments(store) if m.get("demoGuest")]
+    guests.sort(key=lambda m: int(m.get("updatedAt") or 0))
+    overflow = len(guests) - DEMO_GUEST_CAP + 1
+    if overflow <= 0:
+        return
+    for row in guests[:overflow]:
+        gid = str(row.get("id") or "")
+        if valid_garment_id(gid):
+            delete_garment(store, gid)
+
+
+@app.post("/v1/public/stores/{store}/demo-garments")
+async def public_demo_garment_upload(
+    store: str,
+    request: Request,
+    name: Annotated[str, Form()] = "",
+    image: Annotated[UploadFile | None, File()] = None,
+):
+    """Demo market: shoppers add their own clothing photo from the phone gallery."""
+    store = (store or "").strip().lower()
+    if store != DEMO_UPLOAD_STORE:
+        raise HTTPException(status_code=403, detail="Öz geyimini yalnız demo vitrində əlavə etmək olar.")
+    if not get_store(store):
+        raise HTTPException(status_code=404, detail="Mağaza tapılmadı.")
+    if not _allow_demo_upload(_client_ip(request)):
+        raise HTTPException(status_code=429, detail="Çox yükləmə oldu. Bir az sonra yenidən cəhd edin.")
+    data = await _read_upload(image, "Şəkil")
+    if not data:
+        raise HTTPException(status_code=400, detail="Qalereyadan geyim şəkli seçin.")
+    label = (name or "").strip()[:80] or "Demo geyim"
+    _trim_demo_guests(store)
+    garment_id = new_garment_id(label)
+    meta = {
+        "name": label,
+        "category": "Demo",
+        "price": None,
+        "currency": "AZN",
+        "sizes": [],
+        "demoGuest": True,
+    }
+    try:
+        manifest = await run_in_threadpool(save_garment, store, garment_id, meta, data)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return public_garment(manifest, base_url(request))
 
 
 @app.get("/v1/garments")

@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
   <title>Vitrin</title>
   <link rel="icon" href="/static/favicon.png?v=4" type="image/png" />
-  <link rel="stylesheet" href="/static/remote.css" />
-  <script src="/static/remote.js" defer></script>
+  <link rel="stylesheet" href="/static/remote.css?v=2" />
+  <script src="/static/remote.js?v=2" defer></script>
 </head>
 <body>
   <header class="top">
@@ -21,6 +21,21 @@
   </header>
 
   <p class="hint" id="hint">Paltarın QR-ını oxut — Seçdiklərimə düşür. Sonra güzgüdəki QR ilə bağla.</p>
+
+  <section class="demo-add" id="demoAdd" hidden>
+    <h2>Öz geyimini yoxla</h2>
+    <p>Demo üçün qalereyadan paltar şəklini əlavə et. Sistemə düşəndən sonra güzgüdə sınaya bilərsən.</p>
+    <form id="demoAddForm">
+      <label class="demo-photo">
+        <span id="demoPhotoLabel">Qalereyadan şəkil seç</span>
+        <input type="file" id="demoImage" accept="image/*" />
+      </label>
+      <img class="demo-preview" id="demoPreview" alt="" hidden />
+      <label class="demo-name">Ad (istəyə bağlı)<input type="text" id="demoName" maxlength="80" placeholder="Məs: mavi köynək" /></label>
+      <button type="submit" class="primary" id="demoAddBtn">Sistemə əlavə et</button>
+      <p class="demo-error" id="demoError" hidden></p>
+    </form>
+  </section>
 
   <section class="picks" id="picksSection" hidden>
     <div class="picks-head">
