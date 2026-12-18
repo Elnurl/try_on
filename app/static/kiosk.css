@@ -44,6 +44,13 @@ button { font: inherit; cursor: pointer; }
 .thumb img { display: block; width: 100%; aspect-ratio: 3 / 4; object-fit: cover; background: #fff; }
 .empty { color: #fff; font-size: 14px; }
 .rail-hint { margin: 0; color: rgba(255,255,255,.7); font-size: 12px; line-height: 1.3; text-shadow: 0 1px 4px rgba(0,0,0,.5); }
+.rail-add {
+  display: grid; gap: 4px; padding: 10px; border-radius: 14px; cursor: pointer;
+  background: rgba(255,255,255,.92); color: #1d1a16; font-size: 12px; line-height: 1.3;
+}
+.rail-add b { font-size: 13px; }
+.rail-add span { color: #6f675d; }
+.rail-add input { display: none; }
 
 .idle { position: absolute; left: 0; right: 0; bottom: 0; padding: 36px 40px; color: #fff; z-index: 2;
   background: linear-gradient(transparent, rgba(0,0,0,.78));

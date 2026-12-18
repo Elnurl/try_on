@@ -143,9 +143,42 @@ def rebuild_outdated() -> None:
                 log.warning("Rebuild failed for %s/%s: %s", m["store"], m["sku"], exc)
 
 
+def seed_demo_geyim() -> None:
+    """Public clothing demo store used by /mirror?store=demo-geyim."""
+    from io import BytesIO
+
+    from PIL import Image, ImageDraw
+
+    ensure_store("demo-geyim", "Demo Geyim")
+    if list_garments("demo-geyim"):
+        return
+    samples = [
+        ("qara-oversize-futbolka", "Qara oversize futbolka", "Üst geyim", (32, 32, 34)),
+        ("ag-koynek", "Ağ köynək", "Köynək", (236, 236, 232)),
+        ("bej-hudi", "Bej hudi", "Hudi və sviter", (196, 168, 130)),
+        ("tund-godcekce", "Tünd gödəkcə", "Gödəkcə", (48, 56, 72)),
+    ]
+    for gid, name, category, color in samples:
+        img = Image.new("RGB", (720, 960), (245, 242, 236))
+        draw = ImageDraw.Draw(img)
+        draw.rounded_rectangle((140, 120, 580, 840), radius=48, fill=color)
+        buf = BytesIO()
+        img.save(buf, "JPEG", quality=88)
+        save_garment(
+            "demo-geyim",
+            gid,
+            {"name": name, "category": category, "price": None, "currency": "AZN", "sizes": []},
+            buf.getvalue(),
+        )
+
+
 def seed_demo() -> None:
     ensure_store("demo", "Demo")
     ensure_store("eynek-store", "eynek.store", os.environ.get("VTO_EYNEK_STORE_KEY", "").strip())
+    try:
+        seed_demo_geyim()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Demo geyim seed failed: %s", exc)
     try:
         seed_partner_demo()
     except Exception as exc:  # noqa: BLE001
@@ -535,7 +568,6 @@ def public_garments(store: str, request: Request):
     return {"store": store, "name": info["name"], "garments": [public_garment(m, base) for m in list_garments(store)]}
 
 
-DEMO_UPLOAD_STORE = "demo-geyim"
 DEMO_GUEST_CAP = 40
 DEMO_UPLOAD_WINDOW_SEC = 600
 DEMO_UPLOAD_MAX_PER_IP = 12
@@ -579,11 +611,9 @@ async def public_demo_garment_upload(
     name: Annotated[str, Form()] = "",
     image: Annotated[UploadFile | None, File()] = None,
 ):
-    """Demo market: shoppers add their own clothing photo from the phone gallery."""
+    """Demo: shopper adds their own clothing photo from the phone gallery."""
     store = (store or "").strip().lower()
-    if store != DEMO_UPLOAD_STORE:
-        raise HTTPException(status_code=403, detail="Öz geyimini yalnız demo vitrində əlavə etmək olar.")
-    if not get_store(store):
+    if not valid_store_id(store) or not get_store(store):
         raise HTTPException(status_code=404, detail="Mağaza tapılmadı.")
     if not _allow_demo_upload(_client_ip(request)):
         raise HTTPException(status_code=429, detail="Çox yükləmə oldu. Bir az sonra yenidən cəhd edin.")

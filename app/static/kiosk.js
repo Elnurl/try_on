@@ -1045,9 +1045,27 @@ async function loadStore() {
   state.garments = data.garments;
   $("brand").textContent = "";
   $("brand").title = data.name || "";
+  if ($("rail")) $("rail").hidden = false;
   renderCategories();
   renderGrid();
   startRemotePair();
+}
+
+async function addGuestGarment(file) {
+  if (!file || !auth?.store) return;
+  const fd = new FormData();
+  fd.append("image", file);
+  fd.append("name", "Demo geyim");
+  const garment = await api(`/v1/public/stores/${encodeURIComponent(auth.store)}/demo-garments`, {
+    method: "POST",
+    body: fd,
+  });
+  const data = await api(`/v1/stores/${encodeURIComponent(auth.store)}/garments`);
+  state.garments = data.garments || [];
+  renderCategories();
+  renderGrid();
+  toast(`${garment.name} sistemə düşdü`);
+  select(garment);
 }
 
 async function login(store, key) {
@@ -1090,6 +1108,17 @@ $("brand").onclick = () => {
   }
 };
 
+if ($("railAddImage")) {
+  $("railAddImage").onchange = async () => {
+    const file = $("railAddImage").files && $("railAddImage").files[0];
+    $("railAddImage").value = "";
+    try {
+      await addGuestGarment(file);
+    } catch (err) {
+      toast(err.message || "Şəkil yüklənmədi", 6000);
+    }
+  };
+}
 $("detailClose").onclick = () => showDetail(false);
 $("reopen").onclick = () => showDetail(true);
 $("shotBtn").onclick = takeShot;

@@ -248,7 +248,7 @@
   }
 
   function isDemoStore() {
-    return (storeId || "").trim().toLowerCase() === "demo-geyim";
+    return Boolean((storeId || "").trim());
   }
 
   function syncDemoAdd() {
