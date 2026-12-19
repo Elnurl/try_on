@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/static/embed-watch.css?v=1" />
+    <link rel="stylesheet" href="/static/embed-watch.css?v=5" />
     <script type="importmap">
       {
         "imports": {
@@ -22,7 +22,7 @@
   <body>
     <main class="shop" id="app">
       <header class="chrome">
-        <div class="brand">VİTRİN<span>.</span></div>
+        <div class="brand"><img src="/static/eynek-name.png" width="135" height="37" alt="EYNƏK" /></div>
         <span class="badge" id="status" role="status" aria-live="polite">Hazırlanır…</span>
       </header>
 
@@ -30,7 +30,7 @@
         <div class="stage" id="stage">
           <canvas id="view" aria-label="Saat və kamera"></canvas>
           <div class="empty" id="empty">
-            <span class="empty-icon" aria-hidden="true">◷</span>
+            <img class="empty-art" src="/static/watch-wrist.png?v=2" width="393" height="466" alt="" />
             <h2>Saatı biləyində gör</h2>
             <p id="emptyText">Model yüklənir…</p>
           </div>
@@ -39,7 +39,7 @@
             <button type="button" class="btn primary" id="rear" disabled>Arxa kamera</button>
             <button type="button" class="btn" id="front" disabled>Ön kamera</button>
             <label class="btn file" id="mediaLabel" title="Şəkil və ya video yüklə">
-              <span aria-hidden="true">⬆</span>
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 16.5V18a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-1.5M12 15V4M7.5 8.5L12 4l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
               <span class="sr">Yüklə</span>
               <input id="media" type="file" accept="image/*,video/*" disabled />
             </label>
@@ -59,7 +59,16 @@
         <p class="privacy">Kamera, şəkil və video bu səhifədən serverə göndərilmir.</p>
         <p id="error" class="error" role="alert" hidden></p>
       </aside>
+      <div class="screen" id="screen">
+        <div class="split">
+          <aside class="split-art split-art--phone">
+            <div class="brand-tag"><img src="/static/eynek-name.png" width="135" height="37" alt="EYNƏK" /></div>
+            <img src="/static/watch-wrist.png?v=2" width="393" height="466" alt="" />
+            <p>Virtual sınaq yüklənir</p>
+          </aside>
+        </div>
+      </div>
     </main>
-    <script type="module" src="/static/embed-watch.js?v=1"></script>
+    <script type="module" src="/static/embed-watch.js?v=6"></script>
   </body>
 </html>
